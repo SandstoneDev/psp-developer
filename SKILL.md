@@ -1,15 +1,10 @@
 ---
 name: psp-developer
-description: >
-  Build and optimise PSP homebrew that runs well on real hardware - games, engines, ports, renderers, streaming
-  demos - with the open pspdev toolchain (psp-gcc, PSPSDK), sceGu/sceGum rendering, swizzled CLUT textures, the
-  64 MB mode, streaming, the VFPU, the Media Engine, audio, EBOOT.PBP packaging and hardware profiling. Use it
-  WHENEVER the task is to write, port, package, debug or speed up code that targets the PSP, even if the user does
-  not say "homebrew". Triggers: "PSP homebrew", "PSP engine", "EBOOT", "PARAM.SFO", "ICON0 / PIC1 / SND0",
-  "sceGu / sceGum", "pspsdk build", "port X to PSP", "PSP framerate / fillrate", "PSP out of memory",
-  "PSP 64 MB / large memory", "swizzled texture", "VFPU", "Media Engine", "PSP audio", "PSP overclock",
-  "freezes on PSP but works in PPSSPP", "PSPLink". Carries lessons paid for on real consoles: the hazards PPSSPP
-  hides, the numbers it cannot give, and an instrument-first method for proving a change on a device.
+description: >-
+  Develop, build, port, debug and optimize PSP homebrew with PSPDEV and PSPSDK.
+  Use for C/C++ PSP code, EBOOT.PBP and homebrew ISO packaging, persistent saves,
+  GU/GUM rendering, textures, streaming, audio, the Media Engine and profiling
+  or validating PSP behavior on real hardware.
 ---
 
 # PSP Developer
@@ -152,6 +147,7 @@ Read the one that matches the current step. Each is self-contained and ends with
   Makefile, the import-stub trap, heap and module macros, deploy, PPSSPP and PSPLink loops.
 - `references/packaging-eboot.md` - EBOOT.PBP and PARAM.SFO layout, ICON0/ICON1/PIC0/PIC1/SND0, SND0 encodings tested
   on hardware.
+- [Homebrew ISO and saves](references/iso-saves.md) - writable state, native saves and hardware checks.
 - `references/memory-map.md` - 32 vs 64 MB models, partitions, the 64 MB mode and how to detect it, the volatile
   partition, VRAM, uncached mirrors, stacks, pools instead of heap.
 - `references/rendering.md` - sceGu/sceGum, framebuffer, depth, passes, vertex formats, display-list safety,

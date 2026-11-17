@@ -42,7 +42,7 @@ the memory stick mounts on your PC (or whether you use PSPLink), and what you ar
 | Path | What |
 |---|---|
 | `SKILL.md` | entry point: the golden rule (the emulator answers yes/no, the device gives numbers), first run, workflow, the traps that cost the most, the index of references |
-| `references/*.md` | one topic per file: toolchain, packaging, memory map, rendering, textures, GE arithmetic, VFPU, Media Engine, audio, movies, real-hardware gotchas, power/exit/sleep, overclocking, file I/O, streaming, profiling, instrumentation and A/B testing, debugging, porting |
+| `references/*.md` | one topic per file: toolchain, packaging, homebrew ISO and saves, memory map, rendering, textures, GE arithmetic, VFPU, Media Engine, audio, movies, real-hardware gotchas, power/exit/sleep, overclocking, file I/O, streaming, profiling, instrumentation and A/B testing, debugging, porting |
 | `scripts/doctor.py` | read-only environment check (Windows, Linux, macOS, WSL) |
 | `docs/DEPENDENCIES.md` | every tool with its official source, checked version and SHA-256 |
 | `tests/test_portability.py` | keeps the tree free of machine-specific paths and private names |
