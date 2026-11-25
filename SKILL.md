@@ -139,6 +139,19 @@ of the log. The instrument is the only channel you have. Details and the inciden
 - Every request for a hardware run is a numbered list: what to press, how long, what not to touch, which file to bring
   back, what success looks like by eye. "Closed" is a word about a run, with its build number, not about a change.
 
+## Selecting external implementations and port tools
+
+When comparing PSP engines, renderers or SDK forks, read the
+[implementation source map](references/psp-ecosystem.md). It records ten pinned
+repositories, concrete command/cache/skin paths, licence boundaries and important
+implementation gaps. Compare with the consumer's existing paths before adding a
+second abstraction or ME owner. These are source observations, not hardware wins.
+
+[SandstonePSPTools](https://github.com/SandstoneDev/SandstonePSPTools) is an optional
+crash-diagnostics and frame/GE profiling toolkit for homebrew ports. The source map
+explains its matching PRX, callback, C++17 and licence requirements; read those before
+integrating it. Keep performance acceptance on physical PSP.
+
 ## Reference files
 
 Read the one that matches the current step. Each is self-contained and ends with its public sources.

@@ -55,6 +55,22 @@ hardware articles and source, vfpu-docs, uOFW, PSPTEK, custom-firmware source fo
 for engineering advice. Facts that could not be attributed to a public source or to a measurement were left out. No
 console-maker SDK material is used or included.
 
+## PSP source research and port diagnostics
+
+The [PSP implementation source map](references/psp-ecosystem.md) studies ten pinned
+PSP engines/libraries, including GU skinning, batching, GE buffer lifetime, Media
+Engine command generation, Rust cache/DMA APIs and OpenGL ports. It separates
+implemented mechanisms from incomplete features and records component-level licence
+limitations. Read it when selecting code or designing a bounded hardware experiment;
+the survey itself does not establish an FPS improvement.
+
+For diagnostics while developing a port, see
+[SandstonePSPTools](https://github.com/SandstoneDev/SandstonePSPTools): SandstoneDebug
+provides crash reports and symbolization, and SandstoneProfiler provides CPU scopes,
+GE markers and captures for Perfetto. It has its own integration requirements and
+licence, including a restriction on commercial-game use at the inspected revision.
+It is optional; this skill does not bundle or install it.
+
 ## Contributing
 
 New lessons are welcome: put them in the matching `references/` file with the symptom, the cause, the fix and the

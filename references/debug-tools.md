@@ -1,5 +1,11 @@
 # Debugging and profiling toolbox
 
+Optional port diagnostics: [SandstonePSPTools](https://github.com/SandstoneDev/SandstonePSPTools)
+provides a crash library/kernel PRX and a C++17 frame/GE profiler. Before integrating,
+read the [source map's tooling section](psp-ecosystem.md#optional-port-diagnostics-sandstonepsptools)
+for licence, arming, callback ownership, capture and shutdown requirements.
+
+
 What is publicly available for finding bugs and costs in PSP homebrew, and what we learned using it on real
 hardware. Three tiers, each answering a different question:
 
