@@ -177,7 +177,8 @@ Read the one that matches the current step. Each is self-contained and ends with
   texture fetch cost.
 - `references/ge-arithmetic.md` - the GE's arithmetic and raster rules as measured on hardware by the PPSSPP team.
 - `references/vfpu-math.md` - VFPU special functions, accuracy, timing, threads, safe inline assembly.
-- `references/media-engine.md` - using the second CPU: start-up, cache protocol, no libc, sleep, qualification.
+- `references/media-engine.md` - using the second CPU: takeover vs task injection (MIST), start-up, cache protocol,
+  no libc, sleep, qualification, what paid off on hardware (audio, GE-list preparation), numbers you may quote.
 - `references/audio.md` - sceAudio channels and SRC, mixer threads, decoding vs card contention, music streaming.
 - `references/movies-mpeg.md` - playing PSMF movies with the open sceMpeg API.
 - `references/real-hw-gotchas.md` - every "fine in PPSSPP, freezes on the PSP" hazard and its fix.

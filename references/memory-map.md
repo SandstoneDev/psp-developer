@@ -15,7 +15,7 @@ show up on the device. Build-side settings are in [build-toolchain.md](build-too
 | Main CPU scratchpad | 16 KB at physical 0x10000 | `[public: PSPTEK, memmap; yapspd 7.2]` |
 | Main CPU caches | 16 KB data + 16 KB instruction | `[public: PSPTEK, technical data]` |
 | Cache line | 64 bytes | `[public: PSP cache how-to]` |
-| Media Engine local memory | 2 MB, at the ME's physical address 0 | `[public: PSPTEK, memmap]` |
+| Media Engine local memory | 2 MB on the PSP-1000, 4 MB on the PSP-2000 and later, at the ME's physical address 0; unrelated to the GE eDRAM size switch | `[public: PSPTEK, memmap; github.com/mcidclan/psp-media-engine-reload; uofw sysmem.c, ME save size]` |
 
 The RAM size can be read from the RAMSIZE register (0xBC100040, bits 0-1: 0 = 16, 1 = 32, 2 = 64, 3 = 128 MB)
 `[public: PSPTEK, I/O map]`, but only from kernel mode. A user-mode program usually decides from free memory at boot

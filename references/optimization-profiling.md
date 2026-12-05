@@ -271,6 +271,7 @@ Levers, with what they did on hardware [measured: PSP-3000, recompiled game]:
 | Code-generation rounds removing ~4.3 % / ~9 % of executed instructions | -1.6 ms / -5 ms per frame |
 | A 13-20 KB native helper called between game-code pieces, deferred and batched | 30 -> 13.6 ms per frame |
 | Moving audio mixing to the Media Engine | removes its main-core cost; the ME's uncached GE-word stores did not slow the main core (39.69 vs 39.61 ms) |
+| Preparing the world's GE work (classification, state, binds, GE words) on the Media Engine | -3.2 ms per frame; lit/skinned GE records there too: +8 to +13 % FPS ([media-engine.md](media-engine.md)) |
 
 - Host instruction counts are hypotheses: three levers that cut render-list calls by ~40 % on the
   host gave no measurable change on the PSP [measured: PSP-3000, recompiled game].

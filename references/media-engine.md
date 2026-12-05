@@ -7,14 +7,19 @@ HLE it"], so a takeover simply does nothing in the emulator. Every ME claim need
 
 ## 1. What it is
 
-- Same core speed as the main CPU: a benchmark that splits work in half between main CPU and ME gets x2.0-x2.9 at the
-  same clock, with identical results on a PSP-1000 and a PSP-3000.
-  [public: github.com/mcidclan/psp-me-bench (fork of another author's benchmark), README/RESULTS]
-- Own caches. Its D-cache is 16 KB, 2-way, 64-byte lines; a whole-cache flush is an index writeback-invalidate
+- **Clock: never measured directly.** The firmware's ME driver hands its ME program the PLL frequency and sends it
+  CPU and bus clock-ratio commands (default 1:1) [public: uofw src/kd/me_wrapper/me_wrapper.c], so the ME most
+  likely runs at the PLL rate, 333 MHz at stock [derived]. Do not cite the published split-work benchmark for this:
+  its "dual" time is max(main-CPU half, ME time), and its ME time is a CP0 Count delta converted at a fixed 333 MHz -
+  a Count that stays at zero unless the ME writes it first (section 3), which that benchmark does not do. Its x2.0-x2.9
+  "dual" rows are therefore the main CPU's half of the work; its checksums only prove that the ME ran its half.
+  [public: github.com/kan8223-dotcom/psp-me-bench, main.c; derived] Time ME work from the main CPU's 1 MHz timer.
+- Own caches: 16 KB instruction + 16 KB data [public: PSPTEK, technical data]. The D-cache is 2-way, 64-byte lines; a whole-cache flush is an index writeback-invalidate
   (`cache 0x14`) over indexes 0..8191 in steps of 64, issued twice per index (two ways). 8192 is the index range of one
   way, not the cache size. [public: github.com/mcidclan/me-minimal-handler, me-tiny-lib `meDcacheWritebackInvalidateAll`]
 - Memory: main RAM (after the ME is allowed the full range, see section 2), a local eDRAM at ME physical address 0
-  (2 MB on the PSP-1000, 4 MB on the PSP-2000 and later), and a shared boot RAM that holds the exception vectors.
+  (2 MB on the PSP-1000, 4 MB on the PSP-2000 and later; not the GE's 4 MB VRAM switch, which is a different memory),
+  and a shared boot RAM that holds the exception vectors.
   [public: PSPTEK, memory map; github.com/mcidclan/psp-media-engine-reload]
   The eDRAM is usable (stack, private data, DMACplus transfers) but needs the ME bus clock bit and a small VME
   configuration first; read psp-media-engine-reload before relying on it. We kept everything in main RAM. [practice]
@@ -23,8 +28,20 @@ HLE it"], so a takeover simply does nothing in the emulator. Every ME claim need
 - Hardware helpers both CPUs share: a semaphore register at 0xBC100048 usable as a spinlock (the main CPU can set only
   bit 0, the ME only bit 1) and a "post interrupt to the other CPU" register at 0xBC100044.
   [public: PSPTEK, system controller (CPUSEMA, RPCINT); github.com/mcidclan/me-spinlock, me-soft-interrupt]
-- The firmware's own users: AVC video decode (sceMpeg), ATRAC decode, and the sceSas software mixer run on the ME.
-  [public: PPSSPP source, Core/HLE/sceSas.cpp, Core/HW/SasAudio.h]
+- The firmware's own users: AVC video decode (sceMpeg / sceVideocodec), ATRAC, MP3, AAC and WMA decode
+  (sceAudiocodec), and the sceSas software mixer run on the ME. [public: PPSSPP source, Core/HLE/sceSas.cpp,
+  Core/HW/SasAudio.h; uofw src/kd/avcodec, src/kd/me_wrapper/me_wrapper.c] The firmware talks to its ME program
+  through a command block at 0xBFC00600 and a status word at 0xBFC00700, posts the request with the RPC interrupt
+  (0xBC100044) and waits for the ME's answer on main-CPU interrupt 31; it serialises callers with a kernel mutex and
+  never uses the 0xBC100048 semaphore. [public: uofw src/kd/me_wrapper/me_wrapper.c]
+- **GE display lists: the ME can write them, not run them.** ME code writes GE command words (and vertices) into a
+  main-RAM buffer, uncached or cached + written back; the main CPU CALLs the finished buffer from its own list and
+  kicks the GE. No public sample touches the GE registers from the ME: the kernel's GE driver owns the queue, the
+  stall address and the interrupts. No public sample writes VRAM from the ME either; a DMACplus transfer set up from
+  the main CPU can copy ME memory to VRAM. [public: github.com/mcidclan/psp-media-engine-custom-core,
+  samples/gu-shared-list; github.com/mcidclan/me-feed-graphics-engine; github.com/mcidclan/me-dmacplus-drawing-transfer]
+  The GE allows two levels of CALL, so main list -> ME segment -> prebuilt sub-list is the deepest nesting.
+  [measured: PSP-3000, large 3D game port]
 
 ## 2. Two ways to run code there
 
@@ -34,8 +51,13 @@ HLE it"], so a takeover simply does nothing in the emulator. Every ME claim need
    small kernel PRX (mcidclan's samples load a `kcall.prx`), or LibPspExploit (me-tiny-lib).
    In our setup loading our own kernel PRX with `pspSdkLoadStartModule(path, PSP_MEMORY_PARTITION_KERNEL)` from a user
    EBOOT hard-froze the console; the kubridge call worked every time. [measured: PSP-3000, large 3D game port]
+   A published write-up saw the same load refused (0x800200D9) from a user EBOOT on a PSP-1000 with 6.60 PRO custom firmware, and
+   loaded the helper as a plugin instead. [public: note.com/tanakaps/n/n8fd986d06853, chapter 3]
 2. Copy a small reset stub to the ME reset vector (the start of the shared boot RAM, uncached kernel segment; the
    address is in the samples below), write back + invalidate the main D-cache (and invalidate the I-cache).
+   Keep the stub short: other kernel code uses parts of that 4 KB RAM - the firmware's KIRK scratch around +0x200 to
+   +0x3FF and +0xA00, a sysmem cache routine at +0xF00, and the ME RPC block +0x600 to +0x71F.
+   [public: uofw include/memlmd.h, src/kd/loadcore/loadcore.c, src/kd/sysmem/start.S, me_wrapper.c]
 3. Pulse the ME reset: bit 2 of RESETEN (0xBC10004C) set, then cleared, then `sync`. The ME starts at the vector.
    [public: PSPTEK, RESETEN bit 2 = ME; pspsdk samples/me/basic; github.com/mcidclan/me-minimal-handler]
    Use read-modify-write: on our PSP-3000 the register read 0x40 (bit 6, USB) before the first start, and a plain
@@ -47,11 +69,22 @@ HLE it"], so a takeover simply does nothing in the emulator. Every ME claim need
    [public: github.com/mcidclan/me-tiny-lib, PSPTEK BUSCLKEN; measured: PSP-3000, large 3D game port]
    Both registers read as all ones from the ME side, so OR-ing into the "current value" there writes all ones.
    [measured: PSP-3000, large 3D game port]
+   Do not copy a library's stub wholesale without reading it: mcidclan's custom core also writes all ones to the
+   memory-protection registers (0xBC000000-0xBC000044), configures the AVC/VME block at 0xBCC00000, and writes 1:1
+   ratios to the clock-domain registers 0xBC200000/04/08 at every ME start. [public:
+   github.com/mcidclan/psp-media-engine-custom-core, me-core.h, me-lib.h]
 
-**B. Keep the firmware's ME program and inject tasks**: mcidclan's psp-media-engine-safe-task (Classic, Mini and MIST
-methods) runs custom tasks through the firmware's ME syscall machinery, so sleep, sceMpeg and sceAtrac keep working;
-it needs per-model tables and a kernel helper. [public: github.com/mcidclan/psp-media-engine-safe-task, README and
-MIST.md] We did not use it; it is the route if you need ME work and firmware decoders in one session.
+**B. Keep the firmware's ME program and inject tasks (MIST)**: mcidclan's psp-media-engine-mist writes the
+address of your task into the firmware's ME syscall table with one 4-byte DMACplus transfer, then triggers it through
+the firmware's own command block and RPC interrupt; the task returns into the firmware's handler. Sleep, the XMB,
+sceMpeg, sceAtrac and the other firmware ME calls keep working; a long-running task must be ended before a sleep or
+another ME call; call `sceUtilityLoadAvModule` only after the injection. It needs a kernel helper (a PRX or kubridge)
+and a per-model syscall table (present for the PSP-1000 image and the PSP-2000-and-later image). [public:
+github.com/mcidclan/psp-media-engine-mist, README, MIST.md, me-mist.c] Costs to plan for: every trigger and every
+wait is a kernel call that also invalidates the main I-cache, and the library's wait sleeps 1 ms between polls and
+returns without an error after 500 polls - use your own completion flag. [public: same, me-mist.c,
+me-mist-kcall.c] The older psp-media-engine-safe-task is deprecated in its favour. We did not use MIST; it is the
+route if you need ME work and firmware decoders in one session.
 
 ## 3. Rules (each one cost a debugging session)
 
@@ -95,6 +128,9 @@ MIST.md] We did not use it; it is the route if you need ME work and firmware dec
 - **The ME's CP0 Count** read a constant until the ME wrote it (`mtc0 $zero, $9` at loop start); then it ran at
   ~454 MHz and wraps every ~9.5 s: calibrate it against the main CPU's 1 MHz timer over windows shorter than the
   wrap, or a 10 s statistics window shows nonsense like "25 MHz". [measured: PSP-3000, large 3D game port]
+  Whether that run used a raised PLL profile is not certain, so 454 MHz is not a measurement of the ME's core clock.
+  The ME cannot read the main CPU's 1 MHz system timer; time ME work from the main CPU. [measured: PSP-3000, large 3D
+  game port]
 - **Do not write the clock registers (0xBC200000..)** from ME code unless you own the clock policy; some custom ME
   cores do write them at start. [public: github.com/mcidclan/psp-media-engine-custom-core; practice]
 
@@ -105,7 +141,9 @@ MIST.md] We did not use it; it is the route if you need ME work and firmware dec
   game port; derived from section 1]
 - **Sleep.** The firmware's ME driver registers a sysevent handler ("SceMeRpc") that, on suspend and resume, posts a
   request to its own ME program and waits for the answer without a timeout; uofw's comment on that registration:
-  "This is what makes mediaengine.prx hang on standby/poweroff". [public: uofw src/kd/me_wrapper/me_wrapper.c]
+  "This is what makes mediaengine.prx hang on standby/poweroff". On suspend phase 0.5 (event 0x4005) it asks its ME
+  program to save the ME memory and halt, then spins until the status word 0xBFC00700 reads -2.
+  [public: uofw src/kd/me_wrapper/me_wrapper.c]
   Once your code owns the ME nobody answers: a suspend with a live ME loop powered the console off, and parking the ME
   from the user-mode power callback is too late. [measured: PSP-3000, large 3D game port] Two fixes:
   - simple: `scePowerLock(0)` at takeover, kept until exit (the power switch does nothing while the game runs);
@@ -143,14 +181,39 @@ MIST.md] We did not use it; it is the route if you need ME work and firmware dec
   resampler + time-stretcher moved to the ME saved 5.8 ms per frame on the main CPU (85.8 -> 80.0 ms per frame, game
   speed x1.07); in a replay test the main CPU's audio cost fell from 135 to 30 ms per second of game time.
   [measured: PSP-3000, large 3D game port] See [audio.md](audio.md).
-- **Batch compute over plain memory** (building GE display-list words, culling) works; the ME wrote display-list
-  batches for the GE with 0 failures in hardware runs. [measured: PSP-3000, large 3D game port]
+- **Preparing the frame's GE work** works and pays: in a PS2 static-recompilation port of GTA SA (the "large 3D game
+  port" of this file), the ME took over the world geometry's per-mesh classification, state and texture-bind
+  decisions and the GE words, published as segments the main CPU CALLs: -3.2 ms per frame, 0 failures. Building the
+  GE's bone and light records for lit and skinned models on the ME as well added +8 to +13 % FPS; giving the ME's
+  3D unit priority over its audio work cut the main CPU's draw zone by 5-8 ms. [measured: PSP-3000/3008, large 3D
+  game port]
+- **What did not pay** in the same port: starting the ME work earlier, interleaved with the game's render walk
+  (+3.0 ms per frame); a per-frame mesh validation pass (+0.7 ms); the ME writing GE words through its D-cache and
+  writing back each 64-byte line instead of plain uncached stores (6.88 -> 5.55-5.96 FPS: the ME was compute-bound at
+  ~30 us per unit, so the extra cache instructions cost more than the uncached stores). [measured: PSP-3000/3008,
+  large 3D game port]
+- **Emitting GE words is cheap anyway**: 0.1-0.2 us per `sceGu*` call and 0.12 us per CALL of a prebuilt packet on
+  the main CPU [measured: PSP-3008, GEBENCH]. The milliseconds worth moving are the work around the list - culling,
+  classification, state decisions, matrices and bone/light records - not the words themselves.
+- **"No VFPU" is about per-vertex math**: do not move transform or skinning arithmetic that the main CPU's VFPU or
+  the GE already does faster. Building the GE's skinning state is a different job and paid off (above).
 - **Not worth it**: VFPU-friendly work (the ME has no VFPU), anything branchy with file I/O or syscalls, anything that
   needs a firmware decoder in the same session.
 - **Judge by the main CPU's total frame time**, not by the zones that moved. Once, moving more render work to the ME
   showed +11 ms of "game code"; the pure game-logic zones were unchanged, and the extra time was main-CPU work that had
   moved into a different profiler zone. [measured: PSP-3000, large 3D game port] See
   [optimization-profiling.md](optimization-profiling.md).
+
+## 7. Numbers you may quote, and ones you may not
+
+- [measured: PSP-3000, large 3D game port] audio on the ME: 85.8 -> 80.0 ms per frame; main CPU 135.7 -> 30.4 ms
+  per second of game time in a replay; ME busy 58.4 ms per second. World GE preparation on the ME: -3.2 ms per frame.
+  Heartbeat seen within 7.18 ms of the reset release (the main CPU's polling step, so an upper bound). Audio hand-off
+  wait 382 us average, 483 us maximum. Sleep park acknowledged in 16 us.
+- Not measured anywhere public: the ME's core clock, the round trip main CPU -> ME -> main CPU, the ME's memory
+  latency and bandwidth, the cost of its cache operations, and how ME, main CPU and GE slow each other down on the
+  shared DDR. Plan for them, and measure before you promise a gain.
+- Do not quote the split-work benchmark's "dual" speed-ups as ME speed (section 1).
 
 ## Sources
 
@@ -165,5 +228,9 @@ MIST.md] We did not use it; it is the route if you need ME work and firmware dec
   https://github.com/mcidclan/me-spinlock , https://github.com/mcidclan/me-soft-interrupt ,
   https://github.com/mcidclan/me-tiny-lib , https://github.com/mcidclan/psp-media-engine-reload ,
   https://github.com/mcidclan/psp-media-engine-safe-task , https://github.com/mcidclan/psp-media-engine-custom-core ,
-  https://github.com/mcidclan/psp-me-bench (a fork)
+  https://github.com/mcidclan/psp-me-bench (a fork), https://github.com/mcidclan/psp-media-engine-mist ,
+  https://github.com/mcidclan/me-feed-graphics-engine , https://github.com/mcidclan/me-dmacplus-drawing-transfer
+- The split-work ME benchmark: https://github.com/kan8223-dotcom/psp-me-bench (main.c, RESULTS.md)
+- Published ME write-ups (Japanese): https://note.com/tanakaps/n/n8fd986d06853 , https://note.com/tanakaps/n/n021d8faf3b7b
+- PSPBench (GEBENCH list-building costs): https://github.com/SandstoneDev/PSPBench
 - PPSSPP source (`Core/HLE/sceSas.cpp`, `Core/HW/SasAudio.h`): https://github.com/hrydgard/ppsspp
