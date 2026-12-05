@@ -2,29 +2,39 @@
 
 Author textures offline (a Python script is fine) into the GE's native layout; do as little as possible at run time.
 Sampling arithmetic (1/16-texel positions, 4-bit bilinear weights, LOD per 4-pixel span) is in
-[ge-arithmetic.md](ge-arithmetic.md).
+[ge-arithmetic.md](ge-arithmetic.md). Fill-rate tables per format, mip setting, bind and state are in
+[optimization-profiling.md](optimization-profiling.md) section 10 (PSPBench, PSP-3008; `[measured: PSP-3008, GEBENCH]`
+below means that benchmark at 333 MHz).
 
 ## Formats
 
 - Texture formats: 5650, 5551, 4444, 8888, CLUT4 (T4), CLUT8 (T8), CLUT16/CLUT32 (an 8-bit lookup out of a wider
   texel via shift + mask), DXT1/3/5 `[public: pspsdk src/gu/pspgu.h]` `[public: PPSSPP GE docs, image formats]`.
 - **Default for 3D: T8 (or T4) + an 8888 CLUT.** Half or a quarter of the bytes of a 16-bit texture, and the GE's
-  cost is texels fetched (below). Quantise to a palette offline. The CLUT holds at most 256 entries; load it with
+  cost is texels fetched (below). Measured on big textured triangles with swizzled 256x256 textures in RAM: T4 360,
+  T8 270, 16-bit 89, 32-bit 49 Mpix/s, against 514 untextured; a texture that fits the 8 KB cache (T8 32x32) 510
+  `[measured: PSP-3008, GEBENCH]`. Quantise to a palette offline. The CLUT holds at most 256 entries; load it with
   `sceGuClutMode(GU_PSM_8888, 0, 0xff, 0)` + `sceGuClutLoad(256 / 8, clut)` (blocks of 8 entries, 16-byte aligned)
   `[public: pspsdk src/gu/pspgu.h]` `[public: PPSSPP GE docs, image formats]`.
 - **DXT is slow on the PSP**: the texture cache stores DXT decoded as 8888, so a DXT1 texture takes 8x its size in
   the cache and DXT3/5 4x; the block data order is also reversed from the PC one `[public: PPSSPP GE docs, texture
-  cache + image formats]`. Prefer T4/T8.
+  cache + image formats]`. DXT cannot be swizzled; a DXT1 256x256 filled at 43 Mpix/s, the slowest format measured
+  `[measured: PSP-3008, GEBENCH]`. Prefer T4/T8.
 - Size limits: width and height powers of two, 1..512; buffer width (TBW) up to 1024; base address 16-byte aligned
   `[public: pspsdk src/gu/sceGuTexImage.c]`.
 - The GE textures from main RAM as well as VRAM, at a slightly reduced rate; you do not have to stream textures into
-  VRAM `[public: PPSSPP GE docs, overview]`.
+  VRAM `[public: PPSSPP GE docs, overview]`. Measured: VRAM helps fat texels most (T8 +7 %, 8888 +50 %); with
+  vertices in main RAM and a large texture in VRAM the GE ran 58 % faster than with both in RAM, because vertices
+  and texels then come from different memories `[measured: PSP-3008, GEBENCH]`. VRAM is for textures, main RAM for
+  vertices.
 
 ## Swizzle
 
 - The GE reads textures in blocks of **16 bytes x 8 rows**. A swizzled texture stores each block contiguously, so a
   cache line is one 128-byte read instead of eight 16-byte reads: that is why swizzling matters for speed
   `[public: PPSSPP GE docs, texture cache]`. Upload with `sceGuTexMode(psm, maxmips, 0, GU_TRUE)`.
+- Always swizzle: a linear texture filled 44 % (T8) to 65 % (8888) slower than the same swizzled one
+  `[measured: PSP-3008, GEBENCH]`.
 - Block width in texels: 32-bit 4, 16-bit 8, T8 16, T4 32 `[public: PPSSPP GE docs, texture cache]`. The row
   stride in bytes must be a multiple of 16 or the image shears diagonally `[measured: PSP-3000, large 3D game
   port]`; the height should be a multiple of 8 `[derived]`. Power-of-two sizes from the block width up satisfy this.
@@ -41,6 +51,10 @@ Sampling arithmetic (1/16-texel positions, 4-bit bilinear weights, LOD per 4-pix
   `[public: pspsdk src/gu/sceGuTexImage.c]`; if you write texture registers yourself, flush after changing textures
   or you sample the previous texture's bytes.
 - The CLUT is separate; loading one does not touch the texture cache.
+- Measured: the cache size is not what hurts. A texture that fits it filled as fast as no texture (510 vs 514
+  Mpix/s); a big texture's cost is set by its format and layout (above) `[measured: PSP-3008, GEBENCH]`. Each
+  `sceGuTexImage` flush costs the refill: ~7 us per bind of a 128x128 T8 texture, the same whether the texture changed
+  or not, and 8 or 64 different textures in turn cost no more than rebinding one `[measured: PSP-3008, GEBENCH]`.
 
 What it means `[derived]`: a T8 64x64 texture is 4 KB (half the cache), a T8 128x128 is 16 KB (twice the cache), so
 a big minified texture misses within a single triangle. Mip levels share the cache with level 0 (lines are tagged by
@@ -67,6 +81,12 @@ So cut texels *fetched*: mipmaps on anything that gets minified, sensible sizes,
   level, no requantising. Cost: texture bytes +31% at full resolution, conversion +28..57% per texture
   `[measured: PSP-3000, recompiled game]` (the bytes are exact counts, the conversion cost was measured in PPSSPP).
 - An unsampled level is never read, so its pointer need not be valid `[public: PPSSPP GE docs, raster pipeline]`.
+- **Mipmaps are mandatory for anything seen at a distance.** T8 256x256 at 2 / 4 / 8 texels per pixel: 179 / 23 / 6
+  Mpix/s without mipmaps, 349 / 510 / 510 with them, as fast as a flat colour because the small levels fit the
+  cache `[measured: PSP-3008, GEBENCH]`.
+- **At exactly 1 texel per pixel mipmapping costs** 24 % (nearest, 206) to 47 % (bilinear, 143) against 270 without,
+  although only level 0 is used; cause Unknown (see the cache-split lead above) `[measured: PSP-3008, GEBENCH]`.
+  Mip what gets minified; a surface always drawn near 1:1 (HUD, 2D) only pays the penalty `[derived]`.
 
 ## No anisotropic filtering
 
@@ -138,7 +158,8 @@ window. Keep such textures unswizzled (linear): a swizzled layout is built for o
 ## Binding, caching, alpha class
 
 - `sceGuTexImage` + `sceGuClutLoad` per submesh is not free: remember the last bound texture and skip rebinding
-  `[practice]`.
+  `[practice]`. Measured: ~7 us per bind of a texture bigger than the cache, ~1 us per 256-colour CLUT load
+  `[measured: PSP-3008, GEBENCH]`. Sort draws by texture, then CLUT.
 - Key any texture cache by a globally unique identity or content hash, never by a per-chunk index or an object
   address: index 5 in chunk A is not index 5 in chunk B, and a reused address returns the old texture
   `[measured: PSP-3000, recompiled game]`.
@@ -164,3 +185,5 @@ validate a decoder against a known-good reference image before trusting it at sc
   `src/samples/gu/blit/blit.c`)
 - PPSSPP GE documentation: https://www.ppsspp.org/docs/psp-hardware/gpu/ (ge-overview, ge-vertex-pipeline,
   raster-pipeline, texture-cache, image-formats, arithmetic)
+- PSPBench v1.0 (GEBENCH big scenes):
+  https://github.com/SandstoneDev/PSPBench

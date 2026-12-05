@@ -32,6 +32,9 @@ The RAM size can be read from the RAMSIZE register (0xBC100040, bits 0-1: 0 = 16
   automatically "the extra 2 MB": on a model with the 4 MB enabled it is real memory, otherwise a mirror. In one port,
   textures placed in the upper 2 MB of VRAM showed stripes on a PSP-3000 `[measured: PSP-3000, PC game client port]`;
   keep to the low 2 MB unless you check `sceGeEdramGetSize()` first.
+- **Writes past the end of VRAM do not fault; they land at its start.** A mesh written past the end of VRAM did not
+  crash: the extra bytes silently landed at the beginning of VRAM, on top of whatever was there
+  `[measured: PSP-3008, GEBENCH]` (the mirror above `[derived]`). Check every VRAM region's size yourself.
 - **Uncached view**: the same physical memory is visible uncached with bit 30 of the address set (0x08800000 ->
   0x48800000, 0x04000000 -> 0x44000000); the cached and uncached pointers are aliases `[public: PSP cache how-to;
   PSPTEK, memmap (KU1 segment)]`.
@@ -153,7 +156,9 @@ recompiled game]`. Rules we follow:
 - **The heap is one block, taken on the first malloc.** With `PSP_HEAP_SIZE_KB(-1)` the libc glue allocates
   (largest free block - threshold) as a single partition block the first time `malloc` needs memory; the default
   threshold is 512 KB; `PSP_HEAP_THRESHOLD_SIZE_KB(n)` changes it `[public: pspsdk src/libcglue/glue.c]`. A fixed
-  `PSP_HEAP_SIZE_KB(n)` makes the heap exactly n KB.
+  `PSP_HEAP_SIZE_KB(n)` makes the heap exactly n KB. `PSP_HEAP_SIZE_KB(-1)` leaves only 1 KB outside the heap; in
+  one engine on a PSP-3008 that broke stdio file reading (`fgets` returned nothing, `fread` hung)
+  `[measured: PSP-3008, an engine]`. Leave a few MB outside the heap (`PSP_HEAP_SIZE_KB(-N)`).
 - **Thread stacks come from the partition, not from your heap.** A thread created after the heap took its block
   fails with `SCE_KERNEL_ERROR_NO_MEMORY` (0x80020190) while the log shows megabytes of free heap; a smaller stack
   does not help when only a few KB are left. Symptom: subsystems started during boot work and everything started
@@ -183,6 +188,45 @@ recompiled game]`. Rules we follow:
   are the calls (the last one only on exclusively owned, line-aligned buffers) `[public: pspsdk
   src/user/psputils.h]`.
 
+## 8. Copy speed, cache misses and bus contention (measured)
+
+All from MEMBENCH, PSPBench v1.0: PSP-3008 (TA-095v2), firmware 6.61 + ARK, 333/166 MHz, every copy verified word by
+word, best of 5, cold caches; MB/s = 10^6 bytes/s `[measured: PSP-3008, MEMBENCH]`.
+
+| job | up to 16 KB | from 64 KB | avoid |
+|---|---|---|---|
+| copy RAM -> RAM | VFPU write-buffer copy (166-169 MB/s) | `sceDmacMemcpy` (175 -> 202) | libc `memcpy` (~100) |
+| copy RAM -> VRAM | VFPU write-buffer copy (238-251) | `sceDmacMemcpy` (280 -> 341) | CPU writes to uncached VRAM (~105) |
+| copy VRAM -> RAM | VFPU through the cached VRAM pointer + invalidate (231-272) | `sceDmacMemcpy` (353 -> 469) | reading the uncached pointer (35-40) |
+| fill memory | VFPU write buffer (up to 1211 in RAM, 1469 in VRAM) | the same | libc `memset` (~170) |
+
+- The "VFPU write-buffer copy" loads with `lv.q`, invalidates the destination line and stores `sv.q ..., wb` to the
+  uncached alias; the data ends in memory, not in the D-cache, which suits the GE and DMA (PSPBench
+  `membench/kernels.c`). The DMAC/VFPU crossover lies between 16 and 64 KB on every route.
+- **One DMA call costs ~35-39 us** at 1 KB, cache maintenance included; a GE block copy (`sceGuCopyImage`) ~34-56 us.
+  Never use either for small copies.
+- **Never read VRAM through the uncached pointer**: 35-45 MB/s. The cached pointer after
+  `sceKernelDcacheInvalidateRange` reads 275 (`lw`) to 413 (`lv.q`) MB/s. Uncached reads from main RAM are 28-35 MB/s
+  whatever the method.
+- **`sceKernelMemcpy` is fast only on cached memory**: 118 MB/s RAM -> RAM (+16 % over libc), but 17.4 MB/s between
+  two uncached VRAM pointers, half of libc.
+- **Latency** (pointer chase): L1 hit 9.8 ns (~3.2 cycles); above the 16 KB data cache every load misses at 218 ns =
+  72 CPU cycles from DDR, which caps one dependent chain at ~290 MB/s; a sequential 64-byte stride 172 ns; one
+  uncached RAM word 165 ns; a cached VRAM line fill 131 ns. Prefetch, or keep hot data compact `[derived]`.
+- **Contention: who blocks whom depends on where the GE's vertices are.**
+  - Vertices in VRAM: any CPU access to VRAM cuts the GE to 20-26 % of its speed (uncached writes 20 %), and a
+    fill-bound GE to 10 % (uncached writes) - 30 % (uncached reads). CPU work in main RAM leaves it untouched.
+  - Vertices in main RAM: the GE keeps full speed (x0.99-1.00) whatever the CPU does, but the CPU's RAM work drops to
+    27-46 % of its solo speed and its VRAM work to 8.5-20 %.
+  - The DMAC is the polite way into VRAM: RAM -> VRAM by DMAC left the GE at ~75-79 % while moving 99-149 MB/s.
+  - Rules `[derived]`: keep vertices in main RAM; move data into VRAM with the DMAC, ideally while the GE is not
+    filling; never stream uncached CPU writes into VRAM during a draw; plan CPU-heavy memory work for when the GE is
+    idle, or accept the cost.
+- At ARK "443" (CPU ~453 MHz real) every copy and fill of 16 KB or more ran x1.36-1.40 faster, latency stayed 72 CPU
+  cycles (218 -> 159 ns), and the contention ratios and the fastest method per size did not change
+  `[measured: PSP-3008, MEMBENCH]`. See [overclocking.md](overclocking.md).
+- Not covered by these numbers: the 4 MB eDRAM mode, misaligned copies, the scratchpad, other models.
+
 ## Sources
 
 - PSPTEK hardware notes: http://daifukkat.su/docs/psptek/ (technical data, memory map, I/O map RAMSIZE)
@@ -200,3 +244,4 @@ recompiled game]`. Rules we follow:
 - PPSSPP: https://github.com/hrydgard/ppsspp (`Core/PSPLoaders.cpp`, `Core/System.cpp`, `Core/HLE/scePower.cpp`)
 - mcidclan Media Engine samples: https://github.com/mcidclan/me-dmacplus-me2sc (and the other `me-dmacplus-*`
   repositories)
+- PSPBench v1.0 (MEMBENCH tables, raw logs and `membench/kernels.c`; GEBENCH): https://github.com/SandstoneDev/PSPBench

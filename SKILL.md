@@ -12,7 +12,8 @@ description: >-
 Knowledge for writing PSP homebrew that runs well **on real hardware**. It comes from building a region-streaming 3D
 map engine, a streamed open-world 3D engine with traffic, physics, radio and a Media-Engine audio mixer, a port of a
 PC game client, and a static recompiler that runs a large PS2 3D game on a PSP-3000. Most measurements were taken on
-a PSP-3000; other models are noted where known.
+a PSP-3000; other models are noted where known. The GE, texture, memory and Memory Stick throughput numbers come from
+PSPBench on a PSP-3008.
 
 Every non-obvious fact in this skill carries a source tag: `[public: ...]` (public documentation or source code),
 `[measured: model, context]` (our hardware measurement), `[derived]` (arithmetic from tagged facts) or `[practice]`.
@@ -103,9 +104,12 @@ Each step ends with a hardware check, not only an emulator run.
   [measured: PSP-3000; public: ARK-5 source]. Check free memory at boot and say what to fix instead of crashing.
 - **GCC deletes `malloc(n); if (p) free(p);` probes**, so an "is there room?" check always says yes. Touch the block
   through a volatile pointer [measured].
-- **Memory-stick opens are the expensive part**: ~17 ms per `sceIoOpen`, ~34 ms per `fopen`, while bytes stream at
-  15-18 MB/s [measured: PSP-3000]. One archive per region; few, long-lived handles; at most ~8 open files.
-  `references/file-io-memory-stick.md`.
+- **Memory-stick opens are the expensive part**: 15-18 ms per open, hit or miss (~34 ms per `fopen` in a
+  ~1700-entry folder), while bytes stream at 16.2 MiB/s in 64-256 KB requests [measured: PSP-3000; PSP-3008]. One
+  archive per region; few, long-lived handles; at most ~8 open files. `references/file-io-memory-stick.md`.
+- **Texture format and placement decide GE speed, not the 8 KB cache size**: swizzled T4/T8, mipmaps on anything
+  minified, vertices in main RAM and textures in VRAM, few rebinds, no index arrays on hot paths
+  [measured: PSP-3008]. Measured costs: `references/optimization-profiling.md` section 10.
 - **A file's size is recorded on close.** A log that is only flushed is empty after a crash: open, append, write,
   close for every commit, and buffer the log in the main loop so it does not become the bottleneck [measured].
 - **Heap-lock contention**: a worker inside `malloc` and the main thread inside `free` stall each other; allocate and
@@ -152,6 +156,10 @@ crash-diagnostics and frame/GE profiling toolkit for homebrew ports. The source 
 explains its matching PRX, callback, C++17 and licence requirements; read those before
 integrating it. Keep performance acceptance on physical PSP.
 
+[PSPBench](https://github.com/SandstoneDev/PSPBench) for the raw data and benchmarks behind the PSP-3008 numbers:
+GE throughput and cost model, textures and fill, GE-load sampling, memory copies and bus contention, Memory Stick,
+and stock vs ARK "443", with logs, screenshots and the source of each test EBOOT.
+
 ## Reference files
 
 Read the one that matches the current step. Each is self-contained and ends with its public sources.
@@ -177,8 +185,8 @@ Read the one that matches the current step. Each is self-contained and ends with
 - `references/overclocking.md` - official clock range, custom-firmware clock call, crash-safe stepping, risks.
 - `references/file-io-memory-stick.md` - memory-stick costs, open-file limit, crash-safe logs, USB copy hygiene.
 - `references/streaming-architecture.md` - region chunks, async loader, atomic residency, eviction, priorities.
-- `references/optimization-profiling.md` - per-phase profiler, measuring the GE correctly, hardware counters, the
-  levers that worked and the ones that did not.
+- `references/optimization-profiling.md` - per-phase profiler, measuring the GE correctly, hardware counters,
+  measured GE throughput and texture/fill costs, the levers that worked and the ones that did not.
 - `references/instrumentation.md` - instrument-first method, mutation testing, hardware A/B design.
 - `references/debug-tools.md` - PSPLink, gdb, PPSSPP's debugger, exception handlers, crash logs.
 - `references/physics-port.md` - porting a commercial-engine-class physics system: sub-steps, collision economics.

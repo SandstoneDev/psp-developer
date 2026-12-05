@@ -112,6 +112,15 @@ Differences we hit [measured: PSP-3000 vs PPSSPP, several projects]:
 - On some installs one backend never rasterised a homebrew GE stream (and CPU VRAM writes were not composited) while
   the software renderer was correct: if nothing shows, switch renderer before suspecting the display list.
 
+More differences on a PSP-3008 [measured: PSP-3008 vs PPSSPP, PSPBench]:
+- GE timing is fiction: PPSSPP reported a flat 16.48 M triangles/s for every GE test, from 2.7 to 34.3 M/s on the
+  console.
+- `sceGeDrawSync(1)` returns 2 (drawing) while a list runs and 0 when done on hardware; PPSSPP returns 3 while busy.
+  A GE sampler that keys on the value reads differently on each side
+  ([optimization-profiling.md](optimization-profiling.md) section 5).
+- It ignores bad memory accesses and unaligned stores: an engine ran 600 frames there and crashed at once on the
+  console. Use the emulator to check that a program starts and writes its log.
+
 ## 5. The pspsdk debug library (libpspdebug)
 
 Header `pspsdk/src/debug/pspdebug.h`.
@@ -263,3 +272,4 @@ without the kernel helpers there [measured: PPSSPP].
   https://www.ppsspp.org/docs/reference/websocket-api/
 - PPSSPP source: https://github.com/hrydgard/ppsspp (`Core/Debugger/Breakpoints.h`, `UI/ImDebugger`,
   `Windows/GEDebugger`, `GPU/Debugger/Record.cpp`)
+- PSPBench v1.0 (observations, emulator vs hardware): https://github.com/SandstoneDev/PSPBench

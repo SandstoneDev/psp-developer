@@ -21,12 +21,15 @@ scePowerSetClockFrequency(333, 333, 166);   /* pll, cpu, bus */
 - Raise to 333 early; it is free CPU time [practice]. But **only raise, never lower** a clock you did not set: with a
   custom firmware clock setting active, the firmware has already replaced the scePower clock setters with stubs that
   return 0 and do nothing [public: ARK-5 source, SystemControl/src/cpuclock.c], and the getters keep reporting 333
-  under a firmware overclock [measured: PSP-3000, recompiled game]. A return value of 0 proves nothing; measure
-  (section 5).
-- The GE fill-rate wall does not move with the CPU clock: in a measured case a CPU-only overclock changed GE time by
-  0 % [measured: PSP-3000, large 3D game port]. Whether a PLL overclock also speeds the bus-side work is not measured
-  here (Unknown). A memory-bound program gains less than the clock ratio (see
-  [optimization-profiling.md](optimization-profiling.md)).
+  under a firmware overclock [measured: PSP-3000, recompiled game; PSP-3008, PSPBench]. A return value of 0 proves
+  nothing; measure (section 5).
+- ARK's default `always, cpuclock:333, on` is such a setting: every `scePowerSet*Clock*` call becomes a no-op that
+  returns 0. Settings with the `game` prefix apply only to games (the XMB keeps its own, e.g. `vsh, cpuclock:333`);
+  holding SELECT at boot skips ARK's settings for that boot [measured: PSP-3008, PSPBench].
+- A CPU-only overclock does not move the GE: in a measured case it changed GE time by 0 % [measured: PSP-3000,
+  large 3D game port]. ARK's PLL overclock does: on a PSP-3008 at ARK "443" the GE, memory and Memory Stick all
+  sped up with the CPU (section 6). This replaces an earlier "Unknown" here. A memory-bound program on a CPU-only
+  overclock gains less than the clock ratio (see [optimization-profiling.md](optimization-profiling.md)).
 
 ## 2. Above 333: only the custom firmware's call
 
@@ -83,8 +86,12 @@ request is not the clock you get. On our PSP-3000 board [measured: PSP-3000, rec
 | 483 (maximum) | 365 |
 
 ARK's lower presets (383 / 403 / 423) then land below stock (~287 / 306 / 319 MHz) on that board [derived from the
-measured points and ARK's arithmetic]. Players reporting "317 MHz" are seeing this. Other boards: Unknown. Log the
-requested value and the measured value, never only the request.
+measured points and ARK's arithmetic]. Players reporting "317 MHz" are seeing this.
+
+On a PSP-3008 (motherboard TA-095v2, firmware 6.61) the same request `cpuclock:443` gave ~453 MHz real: a fixed
+5-cycle loop of 2M iterations took 30,238 us at stock (~331 MHz) and 22,066 us at "443", x1.370
+[measured: PSP-3008, PSPBench]. So one ARK number means stock on one board and +37 % on another. Other boards:
+Unknown. Log the requested value and the measured value, never only the request.
 
 ## 5. Measure the real clock
 
@@ -108,6 +115,10 @@ static unsigned spin_us(unsigned n) {          /* n = 2,000,000; take the best o
 
 PPSSPP does not advance its timer inside a JIT block; the emulator's number means nothing here.
 
+PSPBench uses the same check with a fixed 5-cycle loop body (`gebench/clock.c`; numbers in section 4)
+[measured: PSP-3008, PSPBench]. Print the measured clock in every log block, not only at boot, and say whether the
+program touched the clocks [practice].
+
 ## 6. Measured gains [measured: PSP-3000, recompiled game]
 
 Scripted idle run, main-loop average over 399 frames:
@@ -120,6 +131,35 @@ Scripted idle run, main-loop average over 399 frames:
 
 In play about 9 % more frame rate at 365 MHz. Only the CPU-bound frames scale; loading hitches and frames waiting for
 vblank or the GE do not. 342 alone is inside run-to-run noise for a single A/B pair.
+
+### ARK "443" on a PSP-3008: everything scales together [measured: PSP-3008, PSPBench]
+
+Benchmarks launched under ARK `game, cpuclock:443, on`, leaving the clock alone, against stock 333/166 on the same
+console:
+
+| what | 333 | "443" | x |
+|---|---|---|---|
+| CPU (timed loop) | ~331 MHz | ~453 MHz | 1.37 |
+| GE, vertices in main RAM (visible tiny triangles) | 32.7 M/s | 44.8 M/s | 1.370 |
+| GE, vertices in VRAM (visible tiny triangles) | 22.7 M/s | 31.4 M/s | 1.38-1.39 (GE ~228-230 MHz) |
+| GE peak flat fill | 548 Mpix/s | 760 Mpix/s | 1.39 |
+| GE time of a synthetic GTA-like frame | 3.66 ms | 2.65 ms | 1.38 |
+| DMAC copy VRAM -> RAM, 1 MB | 469 MB/s | 650 MB/s | 1.39 (every copy/fill of 16 KB+: 1.36-1.40) |
+| DDR cache miss | 218 ns = 72 cycles | 159 ns = 72 cycles | latency fixed in CPU cycles |
+| Memory Stick large reads | 16.2 MiB/s | 18.6 MiB/s | +15 % |
+| Memory Stick open + close | 18.1 ms | 14.4 ms | -21 % |
+| Memory Stick writes, 1 MB blocks | 13.2 MiB/s | 16.8 MiB/s | +27 % (all writes +27-29 %) |
+
+- Memory runs off the same PLL: no fixed-nanosecond part is left behind, and memory-bound rates gained slightly
+  more than the CPU loop (median x1.382 vs x1.370). The GE cost model, the CPU <-> GE contention ratios and the
+  fastest copy method per size did not change: the overclock changes the clock, not what is cheap or expensive.
+- About three quarters of a card open is firmware work that follows the clock, not card latency
+  [derived from MSBENCH]; details in [file-io-memory-stick.md](file-io-memory-stick.md).
+- A full engine shut down at "443" on the same console while all four benchmarks were stable. A benchmark that
+  passes does not prove an application: test the whole program at the overclock [measured: PSP-3008, PSPBench].
+- Method lesson: compare like with like. One GE test varies 32.7-34.3 M/s between launches at 333; setting the 443
+  run against the 34.3 launch made it look x1.31, against the same day's launch it is x1.37
+  [measured: PSP-3008, GEBENCH]. Interleave or repeat, and take both arms on the same day.
 
 ## 7. Shipping it: player setting, crash-safe state file
 
@@ -146,6 +186,9 @@ vblank or the GE do not. 342 alone is inside run-to-run noise for a single A/B p
 - The hardware is old and out of warranty; a power-off during a save or a card write can corrupt data on the memory
   stick. Saves: write a temporary file, close, rename.
 - No published voltage or memory-timing data exists above 333; you are outside every specification.
+- A program can pass every benchmark at an overclock and still die there: a full engine shut down at ARK "443" on a
+  PSP-3008 whose four benchmarks ran stable [measured: PSP-3008, PSPBench]. Design for 333; treat the overclock as
+  the player's bonus.
 
 ## Sources
 
@@ -155,3 +198,5 @@ vblank or the GE do not. 342 alone is inside run-to-run noise for a single A/B p
   `Compat/PSP/src/overclock.c`, `Compat/PSP/include/overclock.h`, `Compat/PSP/src/syspatch.c`
 - PPSSPP (https://github.com/hrydgard/ppsspp): `Core/HLE/scePower.cpp`
 - mcidclan, psp-beyond-444mhz (https://github.com/mcidclan/psp-beyond-444mhz) - background only
+- PSPBench v1.0 (stock vs ARK "443" runs of GEBENCH, MEMBENCH, MSBENCH; `gebench/clock.c`):
+  https://github.com/SandstoneDev/PSPBench

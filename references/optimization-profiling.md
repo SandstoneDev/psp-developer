@@ -5,6 +5,10 @@ already done and idle). Which one it is depends on the program, and the emulator
 Measure on the device first, then pick levers. Discipline for proving a change on hardware is in
 [instrumentation.md](instrumentation.md).
 
+Tags `[measured: PSP-3008, GEBENCH]`, `GESAMPV` and `MEMBENCH` refer to PSPBench v1.0
+(https://github.com/SandstoneDev/PSPBench): one PSP-3008 (TA-095v2), firmware 6.61 with ARK, at 333/166 MHz unless
+a number says "443" (ARK's "443" setting, a CPU at ~453 MHz real). Raw logs and sources are in that repository.
+
 ## 1. Both walls happen: two measured cases
 
 **Case A - GE / fill bound (a streaming 3D map engine).**
@@ -15,7 +19,7 @@ Measure on the device first, then pick levers. Discipline for proving a change o
   scene points on one straight line [measured: PSP-3000, streaming map engine]. Triangle count, LOD
   and far-layer simplification move GE time too.
 - Rendering the world to a smaller target and upscaling took GE time from 21.9 to ~13 ms and the
-  frame rate from 24 to 27-30 fps [measured: PSP-3000, streaming map engine] (section 9).
+  frame rate from 24 to 27-30 fps [measured: PSP-3000, streaming map engine] (section 10).
 
 **Case B - CPU / memory bound (a large recompiled game).**
 - Scripted outdoor runs took 55-62 ms per frame. The GE was not the limit: real GE time 6.4 ms
@@ -113,29 +117,66 @@ Instrument the frame into phases and log a summary each interval (dev build, rar
 
 ## 5. Measuring GE time correctly
 
-The GE runs concurrently with the CPU, so most obvious timers measure something else.
+The GE runs concurrently with the CPU, so most obvious timers measure something else. There is no
+hardware GE-load counter: the profiler block (section 6) counts CPU events, and uOFW's GE driver has
+no such register [public: PSPTEK, PSP Profiler; uofw src/kd/ge].
 
 - `sceGuSync` after `sceGuFinish` measures only the **tail**: in one engine 27 ms of tail against
   ~41 ms of GE execution [measured: PSP-3000, streaming map engine].
+- **Time GE work with a baked list.** Build the display list once, call it, measure until `sceGuSync`
+  returns. Rebuilding the list inside the timed region measures the CPU, not the GE
+  [measured: PSP-3008, GEBENCH].
 - **Signal / finish timestamps.** `sceGuSignal(mode, id)` plus `sceGuSetCallback(GU_CALLBACK_SIGNAL /
   GU_CALLBACK_FINISH, fn)` [public: pspsdk src/gu/pspgu.h]; the lower layer is `sceGeSetCallback`
   [public: pspsdk src/ge/pspge.h]. The callbacks run in interrupt context: store a timestamp, nothing
-  else. A pass = its signal -> next signal (last pass -> FINISH). The signal fires when the GE
-  parser reaches it, so in direct mode a pass time = max(CPU build of the pass, GE execution): about
-  equal to its CPU zone -> CPU bound; clearly longer -> GE bound [derived]. Never call `sceGuSync`
-  mid-list to "measure".
+  else. **A SIGNAL fires when the command reader fetches it, not when the primitives before it are
+  drawn; FINISH fires when drawing is done.** In a list SIGNAL -> 24 large quads -> SIGNAL -> FINISH
+  the second signal arrived ~1.3 ms before the quads were finished, in two runs
+  [measured: PSP-3008, GESAMPV]. So signal -> next signal is a *fetch* time and moves fill-heavy work
+  into the next pass; only first signal -> FINISH is a GE time. (An earlier version of this file read
+  a pass as max(CPU build, GE execution); that holds only for passes much longer than the reader's
+  lead below.) Never call `sceGuSync` mid-list to "measure".
+- **The command reader runs ~1.35 ms ahead of the pixels** (18-21 large quads), in two runs
+  [measured: PSP-3008, GESAMPV]. Everything read from the GE's command side (`sceGeGetCmd`, the list
+  address) says what was fetched, not what is being drawn. GE time per mesh taken from the vertex
+  address was right for two vertex-limited meshes (58.0 % true, 57.2-58.5 % sampled) and wrong once
+  fill-bound draws were in the mix (strips' share 36.3 % true, 99.6 % attributed)
+  [measured: PSP-3008, GEBENCH and GESAMPV].
 - **Serial replay (the reliable number).** Build one frame's list in a capture mode, then execute
   it with the CPU waiting, optionally split by drawing category. This gave the real GE times in
-  case B [measured: PSP-3000, recompiled game].
-- **The busy-sampler pitfall.** A thread polling `sceGeDrawSync(1)` every 1 ms (peek mode; the state
-  values are named COMPLETED / QUEUED / DRAWING / STALLING / PAUSED in
-  [public: uofw include/ge_user.h], pspsdk names them differently in `PspGeListState`) reported the
-  GE "drawing" 15-35 ms per frame. Over 147,390 samples it never saw a stall state; its "drawing"
-  share equalled the time a display list was open, i.e. the CPU's render phase. Serial replay gave
-  6.4 ms (interior, sampler 15 ms) and 12.5-12.7 ms (route, sampler 28 ms)
-  [measured: PSP-3000, recompiled game]. PPSSPP never reports "drawing", so the instrument looks
-  plausible on one side and empty on the other. Treat any always-on GE busy figure as list-open
-  time until a serial probe agrees.
+  case B [measured: PSP-3000, recompiled game]. Replaying the frame's own display lists once (GE
+  context saved and restored, no CPU in the loop) read +0.15 to +0.91 points above ground truth in
+  all nine test cases over two runs, e.g. CPU-starved 15.51 vs 15.36 %, fill-bound 47.07 vs 46.44 %,
+  with or without a SIGNAL in the frame [measured: PSP-3008, GESAMPV]. Weak case: a frame made only
+  of tiny draws, where replay may read up to ~25 % low [derived from GESAMPV].
+- **Polling `sceGeDrawSync(1)` measures the command reader, not the GE.** Peek mode; the state values
+  are named COMPLETED / QUEUED / DRAWING / STALLING / PAUSED in [public: uofw include/ge_user.h],
+  pspsdk names them differently in `PspGeListState`. On hardware it returns 2 while drawing and 0
+  when done; PPSSPP returns 3 while busy and never "drawing" [measured: PSP-3008 vs PPSSPP, MEMBENCH;
+  PSP-3000 vs PPSSPP, recompiled game], so the instrument looks plausible on one side and empty on the
+  other.
+  - **pspsdk programs never see STALLING.** The firmware keeps the stall address as the caller passed
+    it but compares it with the GE's 29-bit list address; libgu passes the uncached form
+    (`| 0x40000000`), so the two never match [public: uofw src/kd/ge/ge.c, stall.S]
+    [measured: PSP-3008, GEBENCH]. A CPU-starved test read 100 % "drawing"; with the fix, 99.8 %
+    waiting. Fix: link with `-Wl,--wrap=sceGeListUpdateStallAddr -Wl,--wrap=sceGeListEnQueue
+    -Wl,--wrap=sceGeListEnQueueHead` and pass `stall & 0x1FFFFFFF` on to the `__real_` functions
+    (PSPBench `gebench/stallfix.c`). The GE masks the address anyway, so drawing does not change.
+  - That quirk fits an older result: a 1 ms poller in a recompiled game reported "drawing" 15-35 ms per
+    frame and never saw a stall in 147,390 samples; its "drawing" equalled the time a list was open,
+    while serial replay gave 6.4 ms (interior, sampler 15 ms) and 12.5-12.7 ms (route, sampler 28 ms)
+    [measured: PSP-3000, recompiled game] [derived].
+  - Even with the fix, polling is exact only when the GE is the bottleneck: idle 0 %, saturated
+    99.9 %, 50 % duty 48.9-49.1 % (truth 50.8-50.9). When the CPU feeds the GE draw by draw it read
+    0 % while the GE was 15-47 % busy (73 % in one mix): the reader waits for the CPU while the pixel
+    unit still works. Heuristics on the command registers did not rescue it (93.6 % against a truth
+    of 14.8 %) [measured: PSP-3008, GESAMPV].
+  - Cost: one sample is ~23 us of CPU, mostly two context switches (the calls themselves 1.3-1.7 us).
+    A sampler thread cannot wake faster than ~4.6 kHz, even with a 50 us delay; there it takes
+    10.7 % of a CPU-bound loop, 2.2 % at 1 kHz; the GE's throughput does not change. Sample at 1 kHz
+    from a thread above the main thread: one below it wakes only while main waits for the GE and
+    reports 100 % [measured: PSP-3008, GESAMPV].
+  - Treat any always-on GE busy figure as command-reader time until a serial replay agrees.
 - Report the CPU's wait for the GE at the flip separately: 0.7-1.0 ms plus ~0.65 ms of mid-frame
   resyncs in case B [measured: PSP-3000, recompiled game]. An asynchronous flip with a presenter
   thread gave no gain there (+0.43 ms, 95 % interval -3.0..+2.6) [measured: PSP-3000, recompiled game].
@@ -155,8 +196,9 @@ void prof_ge_init(void) {
 }
 /* in the list, at the start of each pass: */
 #define PROF_GE_PASS(id) sceGuSignal(GU_SIGNAL_NOWAIT, (id))
-/* after the frame: pass i = g_sig_t[i+1] - g_sig_t[i]; last = g_fin_t - g_sig_t[last];
-   ge_busy = g_fin_t - g_sig_t[0]. */
+/* after the frame: ge_busy = g_fin_t - g_sig_t[0].
+   pass i = g_sig_t[i+1] - g_sig_t[i] is a FETCH time (signals fire when read, ~1.35 ms ahead of
+   the pixels): good for CPU-bound passes, misleading for fill-heavy ones. */
 ```
 
 ## 6. Hardware performance counters
@@ -202,6 +244,8 @@ Measured in a large recompiled game [measured: PSP-3000, recompiled game]: CPI 2
 busy cycles in memory stall; ~80 cycles per miss; I-cache misses 11.7-14 per 1000 instructions,
 D-cache misses 5.6-8; ~161 M instructions per second at 333 MHz. Verdict rule used: >= 35 % of busy
 cycles in memory stall = MEMORY-BOUND; >= 60 % retiring = INSTRUCTION-BOUND; else mixed [practice].
+For comparison, a pointer chase measured one D-cache miss to main RAM at 218 ns = 72 CPU cycles and
+an L1 hit at 9.8 ns [measured: PSP-3008, MEMBENCH]; more in [memory-map.md](memory-map.md) section 8.
 
 pspsdk also has gprof support (`-pg`, `gprof_start/gprof_stop`, `psp-gprof` on the host)
 [public: pspsdk src/prof/pspprof.h, src/samples/gprof]. It is a statistical whole-program view;
@@ -264,39 +308,180 @@ masters (GE, DMA, ME) see only what was written back. Functions: `sceKernelDcach
 
 **DMA copies.** `sceDmacMemcpy(dst, src, n)` and `sceDmacTryMemcpy` exist in pspsdk
 [public: pspsdk src/dmac/pspdmac.h]. With no snooping, write back the source range before and
-invalidate the destination after [derived from PSP cache how-to]. Measure the crossover against
-`memcpy` on the device; small copies lose to setup cost [practice].
+invalidate the destination after [derived from PSP cache how-to]. Measured: one DMAC call costs
+~35-39 us including that cache work, so up to 16 KB a VFPU copy through the write buffer wins, and
+from 64 KB `sceDmacMemcpy` wins on every route (RAM -> RAM 202 MB/s, VRAM -> RAM 469); libc `memcpy`
+is the slowest real option (~100 MB/s RAM -> RAM) [measured: PSP-3008, MEMBENCH]. Table and
+bus-contention numbers: [memory-map.md](memory-map.md) section 8.
 
-## 9. Overclocking does not move the GE
+## 9. Overclocking and the GE
 
-A CFW PLL overclock measured at ~460 MHz sped up CPU-side work but GE time did not change
-[measured: PSP-3000, streaming map engine]. `scePowerGetCpuClockFrequency` kept reporting 333
-under that overclock, so confirm with a calibrated boot loop; and once raised, a later call with a
-lower frequency was silently ignored, so "333 vs 460" must be two separate runs
-[measured: PSP-3000, streaming map engine]. Spend an overclock on the CPU half (decompression,
-culling, physics). Details: [overclocking.md](overclocking.md).
+This section used to say "overclocking does not move the GE". That is wrong for ARK's PLL overclock
+on a PSP-3008: at ARK "443" (CPU ~453 MHz real, x1.370 by a timed loop) every GE test scaled
+[measured: PSP-3008, GEBENCH]:
+- work limited by vertices in main RAM exactly x1.370 (32.7 -> 44.8 M visible triangles/s);
+- vertices in VRAM, fill and big textured scenes x1.38-1.40, i.e. a GE at ~228-230 MHz;
+- the per-item costs of the GE cost model shrank by the same factor, so what is expensive stays
+  expensive; read-back coverage matched the stock run, so the picture stayed correct.
+
+The older result stands as measured, on other hardware: a CFW PLL overclock at ~460 MHz sped up
+CPU-side work but not GE time [measured: PSP-3000, streaming map engine]. Why the two differ (board,
+firmware, overclock method, or that engine's GE timer, see section 5) is Unknown. On any console the
+getters keep reporting 333 under a firmware overclock and a later lower request is ignored, so
+"333 vs 443" must be two runs with the clock measured in each (a calibrated loop)
+[measured: PSP-3000, streaming map engine; PSP-3008, PSPBench]. Compare like with like: a 443 run set
+against a different 333 launch (that test varied 32.7-34.3 M/s between launches) once made it look
+x1.31 instead of x1.37 against the same day's launch [measured: PSP-3008, GEBENCH]. The overclock
+is the player's setting; design for 333. Details: [overclocking.md](overclocking.md).
 
 ## 10. GE-side levers
 
+### What the GE costs: measured throughput (PSP-3008)
+
+Baked lists of triangle strips, best of 3, coverage read back after every test to prove the triangles
+reached the screen; million triangles per second [measured: PSP-3008, GEBENCH]:
+
+| test | 333 | ARK "443" |
+|---|---|---|
+| geometry only (all back-face culled), 6-byte s16 vertices in VRAM | 34.3 (other launches 33.9, 32.7) | 44.8 |
+| culled / visible 2 px / visible 0.5 px, 6-byte vertices in RAM | 32.7 / 32.7 / 32.7 | 44.8 / 44.8 / 44.8 |
+| visible 2 px, 6-byte vertices in VRAM | 22.7 | 31.4 |
+| visible 0.5 px, 6-byte vertices in VRAM | 29.3 | 40.5 |
+| 8-byte vertex (u8 UV + s16 position) + 32x32 T8 texture | 16.8 | 23.3 |
+| 10-byte vertex (u8 UV + 5551 colour + s16 position) + texture, vertices in VRAM | 15.7 | 21.8 |
+| the same, vertices in RAM | 20.5 | 28.0 |
+| the same in VRAM + 32-bit framebuffer + depth test | 15.3 | 21.2 |
+| 36-byte float vertex + texture / + one directional light | 10.5 / 10.6 | 14.5 / 14.7 |
+| 10-byte vertex through a 16-bit index array | 7.9 | 11.0 |
+| 8 / 32 / 128 px triangles | 16.0 / 6.75 / 2.73 | 22.2 / 9.40 / 3.78 |
+
+256x256 texture (bigger than the 8 KB cache) with the 10-byte vertex, by placement: texture in VRAM +
+vertices in RAM 14.6; both in VRAM 10.5; texture in RAM + vertices in VRAM 10.2; both in RAM 9.2.
+
+- **Sony's figures are real.** Hot Chips 16 gave 35 M polygons/s geometry and 58 K Bezier patches/s
+  (16x16) at 166 MHz [public: Hot Chips 16 PSP presentation, 2004]; measured 34.3 M/s (98 %), 32.7 M
+  *visible* triangles/s and 55.7 K patches/s (96 %) [measured: PSP-3008, GEBENCH].
+- **Vertices in main RAM, textures in VRAM.** Vertices in RAM beat VRAM by 44 % on tiny triangles; the
+  best texture/vertex placement beat both-in-RAM by 58 %. The GE fetches vertices and texels over the
+  same buses, so keep the two in different memories [measured: PSP-3008, GEBENCH] [derived].
+- **Tiny triangles cost nothing extra**: with RAM vertices, culled, 2 px and 0.5 px all ran at exactly
+  32.72 M/s; the limit is vertex fetch [measured: PSP-3008, GEBENCH].
+- **Vertex size is speed**: 6-byte 22.7, 8-byte 16.8, 10-byte 15.7, 36-byte 10.5 M/s (VRAM
+  vertices). Use s16/s8 positions and u8 UVs where the precision allows.
+- **Indices halve the speed** (7.9 vs 15.7 M/s). A 32-bit framebuffer with depth cost 2.5 % on tiny
+  triangles and 2 % on a fill-bound textured surface [measured: PSP-3008, GEBENCH].
+
+GE cost model, visible 2 px triangles; lighting, skinning and morphing measured with vertices in VRAM
+as the difference against a matching base [measured: PSP-3008, GEBENCH]:
+
+| feature | cost at 333 |
+|---|---|
+| one draw call | ~0.2 us; strips of 2 / 8 / 32 / 240 triangles run at 7.1 / 18.4 / 30.3 / 32.7 M/s |
+| 1 / 2 / 4 directional lights | +17 / +20 / +29 ns per vertex |
+| 1 point or 1 spot light | +87 ns per vertex |
+| skinning, 1 / 2 / 4 / 8 weights | +21 / +61 / +145 / +315 ns per vertex |
+| morphing, 2 / 4 / 8 targets | +13 / +38 / +94 ns per vertex |
+| model matrix upload before a draw | 0.10 us |
+| texture rebind before a draw (small, cache-resident texture) | 0.22 us |
+| 256-colour CLUT load + rebind | 1.03 us |
+| Bezier patch, 16x16 tessellation | 55.7 K patches/s = 28.5 M triangles/s |
+| Bezier patch, 4x4 tessellation | 399 K patches/s = 12.8 M triangles/s |
+
+At ARK "443" every row was x1.37-1.39 faster (a draw call 0.16 us, a point light +64 ns, a CLUT load
+0.74 us, Bezier 16x16 76.6 K patches/s). Practical rules [derived]: batch at least 32 triangles per
+draw; prefer baked vertex colour or directional lights; keep skin weights at 2 or fewer; sort by CLUT.
+
+### Big textured scenes: formats, mipmaps, binds, fill (PSP-3008)
+
+Big textured triangles cover 87.8 % of the screen in whole layers of 128 px triangles; textures and
+vertices in main RAM, bilinear, swizzled, 16-bit framebuffer unless a row says otherwise; every frame
+read back with the expected coverage. Million pixels per second [measured: PSP-3008, GEBENCH]:
+
+| texture (256x256 unless noted) | 333 | 443 |
+|---|---|---|
+| none (flat colour) | 514 | 712 |
+| T8 32x32, 1 KB (fits the cache) | 510 | 706 |
+| T4, 32 KB | 360 | 499 |
+| T8, 64 KB | 270 | 375 |
+| T8 in VRAM | 289 | 400 |
+| 16-bit 5650, 128 KB | 89 | 124 |
+| 32-bit 8888, 256 KB | 49 | 68 |
+| 8888 in VRAM | 73 | 101 |
+| DXT1, 32 KB (cannot be swizzled) | 43 | 59 |
+| T8, linear (not swizzled) | 152 | 211 |
+| 8888, linear | 17 | 24 |
+
+Minification, T8 256x256 at 333, Mpix/s:
+
+| texels per pixel | no mipmaps | with mipmaps |
+|---|---|---|
+| 1 | 270 | 143 (bilinear) / 206 (nearest) |
+| 2 | 179 | 349 |
+| 4 | 23 | 510 |
+| 8 | 6 | 510 |
+
+- **The 8 KB cache is not the problem; format and layout are.** A texture that fits costs nothing. A
+  swizzled 256x256 T4/T8 costs 30-47 % of the fill rate, 16-bit 83 %, 32-bit 90 %, DXT1 92 %.
+  Linear layout is 44 % (T8) to 65 % (8888) slower than swizzled. VRAM helps the fat texels most: T8
+  +7 %, 8888 +50 %.
+- **Mipmaps are mandatory for anything seen from a distance**: without them 4 texels per pixel is 22x
+  slower and 8 texels 83x slower; with them a distant surface fills as fast as a flat colour.
+- **At exactly 1 texel per pixel mipmapping cost 24 % (nearest) to 47 % (bilinear)**, even though only
+  level 0 is used. Cause Unknown [measured: PSP-3008, GEBENCH]; see the cache-split lead in
+  [textures-uv.md](textures-uv.md).
+- **Each texture bind costs ~7 us** (5 us at 443) with 128x128 T8 textures and 32 triangles per draw:
+  one texture bound once 285 Mpix/s; the same texture rebound before every draw 191; 8 or 64 different
+  textures in turn 191. libgu's `sceGuTexImage` flushes the texture cache, so the cost is the refill,
+  not the number of textures [measured: PSP-3008, GEBENCH] [public: pspsdk src/gu/sceGuTexImage.c].
+  Sort by texture and never rebind a texture that is already bound.
+- **State**: 50 % blending and depth test + write were free here (270); fog cost 41 % (158); a 32-bit
+  render target 2 % (265).
+- **Triangle size** (T8 / no texture): 32 px 225 / 410, 128 px 270 / 514, 512 px 219 / 548, 2048 px
+  184 / 416. **Peak flat fill is 548 Mpix/s** (760 at 443), 83 % of Sony's 664 Mpixel/s
+  [public: Hot Chips 16]; very large triangles fill slower again.
+
+**A GTA-like frame takes 3.7 ms of GE time** [measured: PSP-3008, GEBENCH]: 480x272, 30,144 triangles
+(40 % back-facing and culled), 944 draws, overdraw 2.5, a ground of 2000 px triangles plus bands of 128,
+32, 8 and 2 px triangles, 40 swizzled mipmapped 128x128 T8 textures, bilinear, depth test, fog, ~14 %
+blended draws, 10-byte vertices in RAM (parameters in PSPBench `gebench/bigscene.c`):
+
+| frame | 333 | 443 |
+|---|---|---|
+| textures in RAM | 3.66 ms | 2.65 ms |
+| 32 of 40 textures in VRAM | 3.46 ms | 2.51 ms |
+| no mipmaps | 4.78 ms | 3.45 ms |
+
+That is 11 % of a 30 fps frame. At 333 such a game is limited by the CPU side (culling, list
+building, animation, streaming) and by its texture choices, not by GE fill [derived]. The frame is
+synthetic (no alpha-tested foliage, no extra passes, smaller and fewer textures than a real game): it
+gives the order of magnitude and which choices matter, not a real game's frame time.
+
+### Levers
+
 **Fill / bandwidth** [practice unless tagged]:
 1. Backface culling on, and a 16-bit framebuffer (5650 / 5551 / 4444 halve the bytes per pixel of
-   8888 [derived]).
+   8888 [derived]). Measured, the 32-bit target itself cost only 2-2.5 %
+   [measured: PSP-3008, GEBENCH]; the texture format is the bigger lever (above).
 2. Draw distance: fill scales with visible pixels; keep a coarse far layer and a short detail
    distance. Adaptive distance: shrink on eviction / miss / over budget, grow slowly when idle.
 3. Front-to-back opaque order (a few coarse depth bands) lets the depth test reject overdraw.
 4. Mipmaps and a mip bias on tiled surfaces: fewer texels fetched at distance, less aliasing
-   (see [textures-uv.md](textures-uv.md)).
+   (see [textures-uv.md](textures-uv.md)). Dropping mipmaps made the GTA-like frame above 31 % slower
+   [measured: PSP-3008, GEBENCH].
 5. Fewer and smaller textures (lower resolution, 4/8-bit CLUT): halving texture resolution took a
    route's real GE time from 12.5-12.7 to 8.7 ms [measured: PSP-3000, recompiled game].
 6. Sort by texture + palette and skip redundant binds / CLUT loads; state changes cost GE time,
-   draw-call count much less so.
+   draw-call count much less so: a draw call ~0.2 us, a bind of a texture bigger than the cache ~7 us,
+   a 256-colour CLUT load ~1 us [measured: PSP-3008, GEBENCH].
 7. Post-processing passes cost real GE time: 1.27 ms per frame for two full-screen passes
    [measured: PSP-3000, recompiled game].
 
 **Vertices.** The GE also pays per triangle (section 1). Strips cut the vertex count 2-3x against a
-triangle list [derived]. Treat an index buffer as a RAM-saving tool until an on-device A/B shows it
-is faster; PPSSPP's host-GPU back-ends have their own vertex caching, so a strip-vs-indexed A/B is
-meaningless in the emulator [practice].
+triangle list [derived]. Treat an index buffer as a RAM-saving tool: drawn through a 16-bit index
+array the same strips ran at half the speed (7.9 vs 15.7 M triangles/s)
+[measured: PSP-3008, GEBENCH]. PPSSPP's host-GPU back-ends have their own vertex caching, so a
+strip-vs-indexed A/B is meaningless in the emulator [practice]. Keep vertices in main RAM and small
+(s16 positions, u8 UVs), see above.
 
 **Render small, upscale (dynamic resolution)** when the GE time on hardware sits above ~12-15 ms
 with a GE verdict [measured: PSP-3000, streaming map engine]:
@@ -389,7 +574,11 @@ rather than bytes, a 30 fps stutter is a hitch (a main-thread free or flush), no
   `src/user/pspsysmem.h`, `src/power/psppower.h`, `src/prof/pspprof.h`, `src/samples/gprof`,
   `src/libcglue/netinet/in.h`)
 - pspdev gcc (builtin list taken from the compiler): https://github.com/pspdev
-- uofw, `include/ge_user.h`: https://github.com/uofw/uofw
+- uofw, `include/ge_user.h`, `src/kd/ge/ge.c`, `src/kd/ge/stall.S`: https://github.com/uofw/uofw
+- PSPBench v1.0 (GEBENCH, GESAMPV, MEMBENCH; report, raw logs, sources, `gebench/stallfix.c`,
+  `gebench/bigscene.c`): https://github.com/SandstoneDev/PSPBench
+- Hot Chips 16 PSP presentation (2004), performance slide:
+  https://old.hotchips.org/wp-content/uploads/hc_archives/hc16/3_Tue/8_HC16_Sess8_Pres1_bw.pdf
 - PSPTEK (PSP Profiler, memory map, system control registers): http://daifukkat.su/docs/psptek/
 - PSP cache how-to (uofw upspd mirror; also in yapspd): hitmen.c02.at/files/yapspd/
 - vfpu-docs, instruction cycle tables measured on a PSP-3000: https://pspdev.github.io/vfpu-docs/

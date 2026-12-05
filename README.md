@@ -71,6 +71,9 @@ GE markers and captures for Perfetto. It has its own integration requirements an
 licence, including a restriction on commercial-game use at the inspected revision.
 It is optional; this skill does not bundle or install it.
 
+The measured GE, texture, memory and Memory Stick numbers for a PSP-3008 come from
+[PSPBench](https://github.com/SandstoneDev/PSPBench), which publishes the raw logs, screenshots and benchmark sources.
+
 ## Contributing
 
 New lessons are welcome: put them in the matching `references/` file with the symptom, the cause, the fix and the

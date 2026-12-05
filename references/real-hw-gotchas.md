@@ -97,7 +97,9 @@ blocks [measured: PSP-3000, streaming map engine].
 Sizing the newlib heap to all free memory leaves the user partition near zero. `malloc` and
 `sceKernelTotalFreeMemSize` still look healthy, while everything allocated outside newlib fails or hangs: thread
 stacks, file-open buffers, `sceKernelAllocPartitionMemory`. Signature: a 1 MB `memalign` succeeds and the next `fopen`
-of a 30 KB file wedges [measured: PSP-3000, streaming map engine]. Use `PSP_HEAP_SIZE_KB(-N)` (all free minus N KB)
+of a 30 KB file wedges [measured: PSP-3000, streaming map engine]. The same on another model: with
+`PSP_HEAP_SIZE_KB(-1)` (1 KB left outside the heap) `fgets` returned nothing and `fread` hung
+[measured: PSP-3008, an engine]. Use `PSP_HEAP_SIZE_KB(-N)` (all free minus N KB, leave a few MB)
 [public: pspsdk src/user/pspmoduleinfo.h] and log the partition figure next to the heap figure.
 
 ### 3e. Thread stacks come from the partition, not the heap
@@ -139,7 +141,10 @@ Both in [file-io-memory-stick.md](file-io-memory-stick.md).
 ## 6. Things PPSSPP tolerates that fault on the device
 
 - **Out-of-bounds accesses.** PPSSPP can ignore bad memory accesses; the device faults. Treat any OOB as a real bug
-  and test memory-touching changes on hardware [public: PPSSPP source, "IgnoreBadMemAccess" setting].
+  and test memory-touching changes on hardware [public: PPSSPP source, "IgnoreBadMemAccess" setting]. An engine ran
+  600 frames in PPSSPP and crashed at once on a PSP-3008; unaligned stores, which fault on the real CPU, also pass in
+  the emulator [measured: PSP-3008, PSPBench]. Writes past the end of VRAM do not fault on the device either: they
+  wrap to its start ([memory-map.md](memory-map.md) section 2).
 - **Hand-written VFPU asm.** PPSSPP does not model Allegrex pipeline hazards or a register held live across two
   separate `__asm__` blocks; a VFPU skin blend rendered identically in the emulator and distorted on the console, and
   measured no gain anyway [measured: PSP-3000, large 3D game port]. Prefer the vetted libraries (`libpspgum_vfpu`,
@@ -211,3 +216,4 @@ timeout) is a different case: the watchdog ends it with a real power cut - see [
 - uofw (https://github.com/uofw/uofw): `include/exceptionman.h`, `include/ge_kernel.h`
 - PSP cache how-to (2005), uofw upspd mirror
 - PPSSPP (https://github.com/hrydgard/ppsspp) and its GE hardware notes (https://www.ppsspp.org/docs/psp-hardware/gpu/)
+- PSPBench v1.0, report and observations: https://github.com/SandstoneDev/PSPBench

@@ -87,6 +87,15 @@ size; the real arena then took the memory for real and left the resident regions
 - Ship the knob as a config line next to the EBOOT so the tester can revert without a rebuild. "Put
   the old EBOOT back" loses every other change in that build.
 
+The same trap on the GE side. The GE has no load counter, so GE load is sampled by polling
+`sceGeDrawSync(1)`. That call reports the command reader, which runs ~1.35 ms ahead of the pixels:
+it was exact when the GE was the bottleneck and read 0 % while a GE fed draw by draw was 15-47 %
+busy; and pspsdk programs never see its STALLING state at all, because of a stall-address form
+mismatch, so an open list reads "drawing" [measured: PSP-3008, GESAMPV and GEBENCH]. Validate a GE
+instrument against ground truth (the same draws baked into one list, timed with the GE saturated)
+before trusting it; a replay of the frame's own lists agreed within 1 point. Details and the
+three-wrap fix: [optimization-profiling.md](optimization-profiling.md) section 5.
+
 ## 4. Test the test by mutation, not by reading
 
 In a vertex-quantisation pass, three of four mandatory tests passed against a build with vertex
@@ -277,6 +286,12 @@ hardware run ends with:
 On the PSP the per-iteration repeatability is good; the noise is the run's path (traffic, streaming,
 what the camera sees) and run-to-run drift (warm-up, battery, card cache). Two methods.
 
+Compare like with like. A benchmark test varied 32.7 / 33.9 / 34.3 M triangles/s between launches
+of one build; setting an overclocked run against the 34.3 launch made it look x1.31 faster, while
+against the same day's launch it was x1.37 [measured: PSP-3008, GEBENCH]. Repeat every test, report
+best and median, and log the measured clock (a timed loop) in every block, never the getters'
+value ([overclocking.md](overclocking.md) section 5).
+
 ### 12.1 Separate folders with a control and a control-again
 
 For boot-time options (memory layout, density, anything not re-read at run time):
@@ -323,3 +338,4 @@ For a freeze or glitch that happens in some runs only, a single clean run proves
 
 - pspsdk, `src/user/pspsysmem.h`: https://github.com/pspdev/pspsdk
 - PPSSPP: https://github.com/hrydgard/ppsspp
+- PSPBench v1.0 (GEBENCH, GESAMPV): https://github.com/SandstoneDev/PSPBench

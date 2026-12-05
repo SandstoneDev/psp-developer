@@ -116,6 +116,11 @@ flat `[practice]`.
   instead of feeding it to the alpha test unless you know what it means `[practice]`.
 - Skin weights must sum exactly to 128 (u8) or 32768 (u16): the GE does not normalise `[measured by the PPSSPP team
   on a PSP]`.
+- **Vertex size, placement and indices are speed.** Visible tiny triangles: 6-byte vertices in main RAM 32.7 M/s, in
+  VRAM 22.7; 8-byte 16.8, 10-byte 15.7, 36-byte floats 10.5 (VRAM); the same strips through a 16-bit index array half
+  speed `[measured: PSP-3008, GEBENCH]`. Keep vertices in main RAM, positions s16/s8, UVs u8, and draw strips of 32+
+  triangles per call. Lights, skinning and morphing costs per vertex: [optimization-profiling.md](optimization-profiling.md)
+  section 10.
 
 ## Display lists: lifetime, cache, kicks, guards
 
@@ -286,15 +291,24 @@ models each have their own copy of the boundary vertex and their own matrix, tru
 
 - Polling `sceGeDrawSync(1)` reports "drawing" whenever a `GU_DIRECT` list is open, i.e. during the CPU's whole
   render phase: it said 15-35 ms of GE time where serial replays of the same frames measured 6.4-12.7 ms
-  `[measured: PSP-3000, recompiled game]`. Measure GE time by building one frame with `sceGuStart(GU_SEND, list)`,
-  then `sceGuSendList` + `sceGuSync` with the CPU idle, cut by draw category. Details:
-  [optimization-profiling.md](optimization-profiling.md).
+  `[measured: PSP-3000, recompiled game]`. Cause: libgu passes the stall address in its uncached form and the
+  firmware never matches it against the GE's 29-bit address, so it never reports STALLING; three linker wraps fix
+  that, and even then polling sees the command reader, which reads 0 % for a GE fed draw by draw
+  `[measured: PSP-3008, GEBENCH and GESAMPV]`. Measure GE time by building one frame with
+  `sceGuStart(GU_SEND, list)`, then `sceGuSendList` + `sceGuSync` with the CPU idle, cut by draw category; a replay
+  of the frame's own lists was within 1 point of truth `[measured: PSP-3008, GESAMPV]`. `sceGuSignal` callbacks fire
+  when the command is fetched, up to ~1.3 ms before the draws before it finish. Details:
+  [optimization-profiling.md](optimization-profiling.md) section 5.
 - Texture fetches share the memory bus with a memory-bound CPU: halving 3D texture resolution cut real GE time from
   12.7 to 8.7 ms and the frame by 3.1 ms (95% CI -5.0..-2.0) `[measured: PSP-3000, recompiled game]`. See
   [textures-uv.md](textures-uv.md), "Texture fetch traffic".
 - Moving CPU work to the Media Engine shortened the main core's render phase but the main core's other code got
   slower by about the same amount; shared-bus contention is the leading suspect, unproven
   `[measured: PSP-3000, recompiled game]`. Measure the whole frame, not the moved phase.
+- **Never touch VRAM with the CPU while the GE draws.** Any CPU access to VRAM cut the GE to 20-26 % of its speed
+  with vertices in VRAM, and pixel fill to 10 %; with vertices in RAM the GE kept full speed and the CPU lost 55-73 %
+  of its RAM bandwidth instead. The DMAC is the polite way into VRAM (the GE keeps ~75-79 %)
+  `[measured: PSP-3008, MEMBENCH]`. Table: [memory-map.md](memory-map.md) section 8.
 
 ## Small traps
 
@@ -315,3 +329,4 @@ models each have their own copy of the boundary vertex and their own matrix, tru
   raster-pipeline, arithmetic, texture-cache, image-formats, display-lists)
 - PPSSPP blog "Cracking the PSP GPU's transform and raster": https://www.ppsspp.org/news/ge-bit-exact/
 - PPSSPP source: https://github.com/hrydgard/ppsspp (`GPU/Software/RasterizerRectangle.cpp`)
+- PSPBench v1.0 (GEBENCH, GESAMPV, MEMBENCH on a PSP-3008): https://github.com/SandstoneDev/PSPBench
