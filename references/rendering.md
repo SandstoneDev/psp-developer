@@ -117,10 +117,26 @@ flat `[practice]`.
 - Skin weights must sum exactly to 128 (u8) or 32768 (u16): the GE does not normalise `[measured by the PPSSPP team
   on a PSP]`.
 - **Vertex size, placement and indices are speed.** Visible tiny triangles: 6-byte vertices in main RAM 32.7 M/s, in
-  VRAM 22.7; 8-byte 16.8, 10-byte 15.7, 36-byte floats 10.5 (VRAM); the same strips through a 16-bit index array half
-  speed `[measured: PSP-3008, GEBENCH]`. Keep vertices in main RAM, positions s16/s8, UVs u8, and draw strips of 32+
+  VRAM 22.7; 8-byte 16.8, 10-byte 15.7, 36-byte floats 10.5 (VRAM); the same strips through a 16-bit index array at
+  half speed or worse (below) `[measured: PSP-3008, GEBENCH]`. Keep vertices in main RAM, positions s16/s8, UVs u8, and draw strips of 32+
   triangles per call. Lights, skinning and morphing costs per vertex: [optimization-profiling.md](optimization-profiling.md)
   section 10.
+- **Never draw indexed.** The GE reuses no transformed vertices: a non-indexed triangle list costs 3 vertices per
+  triangle at the same ~33 M vertices/s as strips, and indexed vertices are fetched 4-6x slower (5 M/s with vertices
+  in RAM, 9-11 M/s in VRAM, u8 and u16 indices alike). An indexed list ran 19x slower than strips (1.7 vs 32.7 M
+  triangles/s, RAM) `[measured: PSP-3008, GEBENCH]`. Convert meshes to non-indexed strips offline.
+- **The gum matrix stack is the expensive CPU call.** `sceGumMatrixMode` + `LoadIdentity` + `Translate` + `RotateXYZ`
+  cost 18 us of CPU per object; `sceGuDrawArray` 0.19 us, `sceGuTexImage` 0.22, `sceGuClutLoad` 0.09, `sceGuCallList`
+  0.11; one object as a CALL of a prebuilt packet 0.12 us against 19.4 us the libgu way `[measured: PSP-3008,
+  GEBENCH]`. Build matrices yourself and upload them with `sceGuSetMatrix`, or bake static objects into packets.
+- **Texture switch without TFLUSH draws the old texture**: every pixel came from the previous texture's cached texels,
+  for a same-size texture, a different size and new data at the cached address `[measured: PSP-3008, GEBENCH]`.
+- **`GU_SPRITES`** for small 2D rects: 6.7 M rects/s at 8x8 against 3.4 for a triangle list and 2.2 for one strip per
+  rect; equal at 16x16 (fill-bound); 20 % slower than triangles at 64x64. Through mode and 3D give the same speed
+  `[measured: PSP-3008, GEBENCH]`.
+- The alpha test, blending, alpha test with depth, and the stencil test were free; fog was free without a texture;
+  a quad past the 4096 px guard band drew nothing, and a quad crossing the near plane covered 42.9 % of the screen
+  where an exact clip gives 57.1 % `[measured: PSP-3008, GEBENCH]`.
 
 ## Display lists: lifetime, cache, kicks, guards
 
