@@ -85,7 +85,15 @@ So cut texels *fetched*: mipmaps on anything that gets minified, sensible sizes,
   Mpix/s without mipmaps, 349 / 510 / 510 with them, as fast as a flat colour because the small levels fit the
   cache `[measured: PSP-3008, GEBENCH]`.
 - **At exactly 1 texel per pixel mipmapping costs** 24 % (nearest, 206) to 47 % (bilinear, 143) against 270 without,
-  although only level 0 is used; cause Unknown (see the cache-split lead above) `[measured: PSP-3008, GEBENCH]`.
+  although only level 0 is used `[measured: PSP-3008, GEBENCH]`. The loss comes from binding more than one level, not
+  from the filter or the level choice: a non-mip LINEAR filter or a level fixed to 0 with two levels bound gives the
+  same 145, and a 32x32 texture that fits the cache loses nothing `[measured: PSP-3008, GEBENCH]`; the effective cache
+  per level shrinks once several levels are bound `[derived]`.
+  - Fixes: bind a single level for surfaces drawn near 1:1, or set a LOD bias of +0.5 (422 Mpix/s, +56 % over no
+    mipmaps, slightly softer); +0.25 changes nothing. Choosing the level on the CPU gives the same speed as automatic
+    selection at 2 texels per pixel (350) `[measured: PSP-3008, GEBENCH]`.
+  - Trilinear (LINEAR_MIPMAP_LINEAR) costs the same as LINEAR_MIPMAP_NEAREST at 1, 2 and 4 texels per pixel, and a
+    mip chain that stops at 16 px is as fast as one padded down to 2 px `[measured: PSP-3008, GEBENCH]`.
   Mip what gets minified; a surface always drawn near 1:1 (HUD, 2D) only pays the penalty `[derived]`.
 
 ## No anisotropic filtering
@@ -158,8 +166,16 @@ window. Keep such textures unswizzled (linear): a swizzled layout is built for o
 ## Binding, caching, alpha class
 
 - `sceGuTexImage` + `sceGuClutLoad` per submesh is not free: remember the last bound texture and skip rebinding
-  `[practice]`. Measured: ~7 us per bind of a texture bigger than the cache, ~1 us per 256-colour CLUT load
-  `[measured: PSP-3008, GEBENCH]`. Sort draws by texture, then CLUT.
+  `[practice]`. Measured: ~6.5-7 us per bind of a texture bigger than the cache, and the cost is the cache refill after
+  the flush: hand-written TBP/TBW/TSIZE + one TFLUSH and a prebuilt bind packet run by CALL cost the same 6.6 us, and a
+  second TFLUSH adds nothing `[measured: PSP-3008, GEBENCH]`. Sort draws by texture, then CLUT.
+- A 256-colour CLUT reload costs 1.28 us per draw (32-bit entries) or 0.72 us (16-bit); switching between up to 32
+  sixteen-colour palettes already on chip with the CLUT CSA field (T4) costs 0.007 us. The palette format does not
+  change the fill rate `[measured: PSP-3008, GEBENCH]`.
+- More formats, 256x256 in RAM, Mpix/s at 333: 4444 89, 5551 83, T16 89, T32 49, DXT1 43, DXT3/DXT5 40, DXT1 in VRAM
+  35. Speed follows bytes per texel; DXT saves memory, not time. A 480-wide texture stored linearly ran at 63, padded
+  to 512 and swizzled at 145. Texture functions (modulate, decal, replace, add, RGBA, colour doubling, offset) were
+  free `[measured: PSP-3008, GEBENCH]`.
 - Key any texture cache by a globally unique identity or content hash, never by a per-chunk index or an object
   address: index 5 in chunk A is not index 5 in chunk B, and a reused address returns the old texture
   `[measured: PSP-3000, recompiled game]`.
