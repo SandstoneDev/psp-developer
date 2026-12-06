@@ -11,9 +11,14 @@ Related: [overclocking.md](overclocking.md), [optimization-profiling.md](optimiz
 
 - A custom firmware clock setting can override the game's own `scePowerSetClockFrequency`, and the getters keep
   reporting 333 [measured: PSP-3000, ARK-5]. We ran 31 builds at 443 MHz while the log said 333. Every number from
-  those builds was optimistic by 30-50 % [measured: same game, same scenes, 443 vs 333].
+  those builds was optimistic by 30-50 % [measured: same game, same scenes, 443 vs 333]. What "443" is was measured
+  since on a PSP-3008: the PLL runs at ~454 MHz ("333" at 330-331), and CPU, Media Engine, bus, GE and memory all
+  follow it, so controlled benchmarks scale x1.37-1.39 [measured: PSP-3008, PSPBench MEBENCH and GEBENCH]. A whole
+  game's frame rate can move more than that (frame skip, vsync quantisation) [derived]; the clock ratio is x1.37.
 - Measure the clock inside the run: time a fixed loop with the system timer and log it (~855 ns for our loop at
-  333 MHz, ~646 ns at 443). Put that line in every session log and check it before comparing builds.
+  333 MHz, ~646 ns at 443: x1.32, so that loop was probably not pure CPU work [derived]; PSPBench's 5-cycle
+  `addiu`/`bnez` loop in `gebench/clock.c` gives 30.2 vs 22.1 ms per 2M iterations, x1.37). Put that line in every
+  session log and check it before comparing builds.
 - Benchmark and accept changes at 333. Treat an overclock as a separate experiment, labelled as such.
 
 ## 2. Count frames the way the player sees them
@@ -49,9 +54,13 @@ Related: [overclocking.md](overclocking.md), [optimization-profiling.md](optimiz
 | near-plane clip on CPU vs GE clip | 2.1 vs 0.23 ms |
 
 - Once the CPU is light, the GE becomes the limit. GE time for the same scene: 15.9 ms with textures in main RAM,
-  **5.7 ms with textures in VRAM** [measured]. A texture pool for such a port must be VRAM-first.
+  **5.7 ms with textures in VRAM** [measured]. A texture pool for such a port must be VRAM-first, and the vertices
+  stay in main RAM: textures in VRAM + vertices in RAM was the best placement, +58 % over both in RAM, and the VRAM
+  gain grows with bytes per texel (T8 +7 %, 8888 +50 %) [measured: PSP-3008, PSPBench GEBENCH].
 - "Do the work once": convert vertices to GE format once, bake static lighting, then per frame submit only a matrix
   and a CALL. Moving only the transform to the GE inside an otherwise per-frame pipeline gained ~3 % [measured].
+  The per-object numbers: a CALL of a prebuilt packet costs 0.12 us of CPU, the libgu way (gum translate + rotate,
+  bind, draw) 19.4 us [measured: PSP-3008, PSPBench GEBENCH].
 
 ## 5. Natives next to translated code
 

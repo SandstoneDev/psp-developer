@@ -95,6 +95,10 @@ So cut texels *fetched*: mipmaps on anything that gets minified, sensible sizes,
   - Trilinear (LINEAR_MIPMAP_LINEAR) costs the same as LINEAR_MIPMAP_NEAREST at 1, 2 and 4 texels per pixel, and a
     mip chain that stops at 16 px is as fast as one padded down to 2 px `[measured: PSP-3008, GEBENCH]`.
   Mip what gets minified; a surface always drawn near 1:1 (HUD, 2D) only pays the penalty `[derived]`.
+- **The console's automatic LOD picks a coarser level than PPSSPP.** A 128x128 T8 ground texture right in front of the
+  camera (automatic LOD, bias +0.5) rendered blurred on the PSP while PPSSPP's software renderer showed it sharp at
+  level 0 `[measured: PSP-3008, asset test program]`. Cause (the bias, per-primitive LOD, the texture-scale window)
+  not isolated yet. Judge the mip sharpness of near surfaces on the console, never on the emulator.
 
 ## No anisotropic filtering
 
@@ -131,8 +135,13 @@ With `sceGuTexScale(8, 8)` (u16 storing u * 4096) the addressable window is **[0
 - **Precision**: per triangle the GE keeps s = u*q, t and q as 15-bit values scaled to the largest of the three
   vertices `[measured by the PPSSPP team on a PSP]`. Big |UV| or a big w ratio inside one triangle costs whole texels
   at the far end. Keep UVs small; on REPEAT textures do not add the integer tile back through `sceGuTexOffset`.
-- Float UVs are allowed (each component 4-byte aligned in the vertex) but cost 8 bytes per vertex and are truncated
-  to float24 on the way in anyway `[public: PPSSPP GE docs, overview + arithmetic]`.
+- **Float UVs work and have no [0, 16) window**, as long as every vertex component is aligned to its own size and the
+  stride is rounded up to the largest component `[public: PPSSPP GE docs, overview]`; that rule was confirmed on
+  hardware with 50 of 50 pixel masks matching `[measured: PSP-3008, PSPBench GEBENCH vertex-format suite]`. An old
+  "never use float UVs, they explode or hang" verdict was a packer that broke the alignment, not a GE limit. Cost:
+  8 bytes per vertex, -20 % vertex rate untextured and -9 % with a T4 texture (15.3 vs 16.8 M triangles/s for u8 UVs)
+  `[measured: PSP-3008, GEBENCH]`; the values are truncated to float24 on the way in, and the 15-bit per-triangle
+  precision above still applies `[public: PPSSPP GE docs, overview + arithmetic]`.
 
 ### Alternative: 8-bit UVs + per-submesh scale/offset
 
@@ -145,7 +154,8 @@ sceGuTexScale(s, s);
 sceGuTexOffset(min_u, min_v);              /* byte B -> B * uv_range / 255 + min  */
 ```
 
-Unbounded tiling and 2 bytes per vertex less than u16, but the step is `uv_range / 255`: up to R/510 of a tile of
+Unbounded tiling, 2 bytes per vertex less than u16, and u8 UVs are free on the GE where u16 costs 9 % of the vertex
+rate `[measured: PSP-3008, PSPBench GEBENCH vertex-format suite]`; but the step is `uv_range / 255`: up to R/510 of a tile of
 error on a submesh tiling R times. Invisible under NEAREST, smeared under LINEAR on detailed surfaces tiling 10x+.
 Use separate ranges per axis (one shared range lets the high-tiling axis ruin the other) `[practice]`.
 

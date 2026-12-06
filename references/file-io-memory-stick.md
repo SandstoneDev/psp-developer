@@ -13,7 +13,7 @@ Related: [streaming-architecture.md](streaming-architecture.md), [real-hw-gotcha
 
 | operation | cost on the device |
 |---|---|
-| `fopen` | ~34 ms [measured: PSP-3000, large 3D game port, folder of ~1700 entries]; `sceIoOpen` + 0.07-0.09 ms in a small folder [measured: PSP-3008, MSBENCH] |
+| `fopen` | ~34 ms through one engine's own path [measured: PSP-3000, large 3D game port, folder of ~1700 entries]; in a controlled test `fopen` = `sceIoOpen` + 0.07-0.09 ms = 15-18 ms [measured: PSP-3008, MSBENCH]. The controlled number halves the 34 ms, not the conclusion: opens dominate a loader with a file per feature |
 | `sceIoOpen` | ~17 ms (17-34 ms in another program) [measured: PSP-3000, large 3D game port; recompiled game] |
 | an open that fails (file missing) | the same as a successful one [measured: PSP-3000, large 3D game port] |
 | one read request | floor ~0.6-1.2 ms (32 KiB cluster; a sub-cluster read still touches the FAT); a storm measured 13.8 ms [measured: PSP-3000, large 3D game port] |

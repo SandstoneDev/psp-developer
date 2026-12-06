@@ -7,13 +7,32 @@ HLE it"], so a takeover simply does nothing in the emulator. Every ME claim need
 
 ## 1. What it is
 
-- **Clock: never measured directly.** The firmware's ME driver hands its ME program the PLL frequency and sends it
-  CPU and bus clock-ratio commands (default 1:1) [public: uofw src/kd/me_wrapper/me_wrapper.c], so the ME most
-  likely runs at the PLL rate, 333 MHz at stock [derived]. Do not cite the published split-work benchmark for this:
+- **Clock = the main CPU's = the PLL.** The same dependent `addu` chain on both cores, timed by the main CPU's 1 MHz
+  timer: ME 331.35 MHz at "333" (main CPU 330.24), 454.06 MHz at ARK "443" (main CPU 454.00); the clock-domain
+  dividers 0xBC200000/04/08 read 0x01FF01FF (1:1) [measured: PSP-3008, PSPBench MEBENCH]. That fits the firmware's
+  ME driver, which hands its ME program the PLL frequency and sends it CPU and bus clock-ratio commands (default 1:1)
+  [public: uofw src/kd/me_wrapper/me_wrapper.c]. Sony's only public figure is a range, "1-333MHz"
+  [public: Hot Chips 16 PSP presentation, 2004].
+- **The ME follows the PLL, not the main CPU's divider** (four runs) [measured: PSP-3008, PSPBench MEBENCH]:
+
+  | request / ARK profile | PLL reg 0xBC100068 | CPU divider 0xBC200000 | main CPU MHz | ME MHz |
+  |---|---|---|---|---|
+  | 333/333/166 | 5 | 0x01FF01FF (1:1) | 330.3 | 331.4 |
+  | 222/222/111 | 3 | 1:1 | 220.1 | 220.9 |
+  | 333/166/166 | 5 | 0x00FE01FF (254/511) | 163.6 | 331.3 |
+  | ARK fixed "133" | 2 | 0x016501FF (357/511) | 131.3 | 189.4 |
+  | ARK "443" (0xBC1000FC = 0x01224902) | 5 | 1:1 | 454.0 | 454.1 |
+
+  The divider word is numerator<<16 | 511. A low CPU clock does not slow the ME: at 333/166 the ME runs at twice the
+  main CPU, and ARK's "133" profile is really a ~189 MHz PLL with the CPU divided down. The ME's DDR latency stays
+  ~71 PLL cycles in every row (213 / 322 / 374 ns at 331 / 221 / 189 MHz). Why "333" measures 331.4 (PLL or timer
+  0.5 % off) is Unknown.
+- Do not cite the published split-work benchmark for ME speed:
   its "dual" time is max(main-CPU half, ME time), and its ME time is a CP0 Count delta converted at a fixed 333 MHz -
   a Count that stays at zero unless the ME writes it first (section 3), which that benchmark does not do. Its x2.0-x2.9
   "dual" rows are therefore the main CPU's half of the work; its checksums only prove that the ME ran its half.
-  [public: github.com/kan8223-dotcom/psp-me-bench, main.c; derived] Time ME work from the main CPU's 1 MHz timer.
+  [public: github.com/kan8223-dotcom/psp-me-bench, main.c; derived] Time ME work from the main CPU's 1 MHz timer, or
+  from the ME's Count once it has been written (section 3).
 - Own caches: 16 KB instruction + 16 KB data [public: PSPTEK, technical data]. The D-cache is 2-way, 64-byte lines; a whole-cache flush is an index writeback-invalidate
   (`cache 0x14`) over indexes 0..8191 in steps of 64, issued twice per index (two ways). 8192 is the index range of one
   way, not the cache size. [public: github.com/mcidclan/me-minimal-handler, me-tiny-lib `meDcacheWritebackInvalidateAll`]
@@ -109,6 +128,12 @@ route if you need ME work and firmware decoders in one session.
   - a freshly allocated block may still have dirty lines from its previous owner: writeback-invalidate it before
     the first uncached use. [public: PSP cache how-to; github.com/mcidclan/psp-media-engine-reload, "Considering
     Memory Access"]
+  - Measured, all four runs identical: the ME reading a buffer the main CPU had rewritten, without invalidating first,
+    got 1024 of 1024 words stale (0 with a hit-invalidate first). The main CPU and the ME writing different words of
+    one 64-byte line lost 64 of 64 main-CPU words (the ME's line writeback overwrote them); in separate lines, 0 lost.
+    Cost on the ME: a hit cache op ~21 ns (7 cycles) per 64-byte line; a whole-D-cache index flush 3.5 us clean,
+    31.5 us dirty (the main CPU's `sceKernelDcacheWritebackInvalidateAll`: 4.1 / 31.7 us)
+    [measured: PSP-3008, PSPBench MEBENCH].
 - **The ME's cache goes stale for reloadable buffers.** A loop that invalidates its D-cache once at entry works while
   shared data is written only at boot, and breaks the moment the main CPU reuses a buffer: the ME keeps reading the
   previous tenant's lines. A writeback on the writer's side cannot fix the reader's cache on the other core. Fix: a
@@ -128,9 +153,9 @@ route if you need ME work and firmware decoders in one session.
 - **The ME's CP0 Count** read a constant until the ME wrote it (`mtc0 $zero, $9` at loop start); then it ran at
   ~454 MHz and wraps every ~9.5 s: calibrate it against the main CPU's 1 MHz timer over windows shorter than the
   wrap, or a 10 s statistics window shows nonsense like "25 MHz". [measured: PSP-3000, large 3D game port]
-  Whether that run used a raised PLL profile is not certain, so 454 MHz is not a measurement of the ME's core clock.
-  The ME cannot read the main CPU's 1 MHz system timer; time ME work from the main CPU. [measured: PSP-3000, large 3D
-  game port]
+  Once written, Count advances once per core cycle (Count / core clock = 1.0000), so it wraps every ~13 s at "333";
+  the 454 MHz above was an ARK "443" run [measured: PSP-3008, PSPBench MEBENCH]. The ME cannot read the main CPU's
+  1 MHz system timer; time ME work from the main CPU or from Count. [measured: PSP-3000, large 3D game port]
 - **Do not write the clock registers (0xBC200000..)** from ME code unless you own the clock policy; some custom ME
   cores do write them at start. [public: github.com/mcidclan/psp-media-engine-custom-core; practice]
 
@@ -210,9 +235,23 @@ route if you need ME work and firmware decoders in one session.
   per second of game time in a replay; ME busy 58.4 ms per second. World GE preparation on the ME: -3.2 ms per frame.
   Heartbeat seen within 7.18 ms of the reset release (the main CPU's polling step, so an upper bound). Audio hand-off
   wait 382 us average, 483 us maximum. Sleep park acknowledged in 16 us.
-- Not measured anywhere public: the ME's core clock, the round trip main CPU -> ME -> main CPU, the ME's memory
-  latency and bandwidth, the cost of its cache operations, and how ME, main CPU and GE slow each other down on the
-  shared DDR. Plan for them, and measure before you promise a gain.
+- [measured: PSP-3008, PSPBench MEBENCH] at "333" (ARK "443" in brackets; everything is constant in cycles):
+  - core clock 331.35 MHz (454.06); dependent `add.s` / `mul.s` latency 5 cycles, `mult` + `mflo` 4 - the same as
+    the main CPU;
+  - memory: L1 hit 15.1 ns (5 cycles); DDR miss 213 ns (71 cycles; main CPU 218 ns); uncached load 167 ns
+    (55 cycles); a 32 KB cyclic walk already misses every time (2-way LRU);
+  - DDR bandwidth (main CPU asleep, GE idle): 1 MB read with cached `lw` 207 MB/s, uncached 32 MB/s; write cached +
+    hit-writeback 151 MB/s, uncached `sw` 202 MB/s (write buffer); RAM -> RAM word copy, unrolled x16, 92 MB/s. All
+    scale with the PLL (at 222: 136 / 21 / 99 / 128 / 62). Uncached reads are 6x slower: read through the cache and
+    invalidate first; uncached writes are fine;
+  - start through a kubridge kernel call 148 us + 362 us to the first heartbeat (~0.5 ms: start once per session);
+    park 5 us; an empty `kuKernelCall` 124 us (CPU work, scales with the clock);
+  - handoff: both cores spinning on uncached words, 0.35 us round trip; a main CPU that polls with
+    `sceKernelDelayThread(0 / 1 / 100)` pays ~220 us whatever the argument (scheduler floor; it does not scale with
+    the clock). Spin for short waits, or batch so the main CPU waits once per frame. Publishing 4 KB from the ME:
+    69 us with uncached stores, 73 us cached + hit-writeback.
+- Not measured anywhere public: how ME, main CPU and GE slow each other down on the shared DDR, and the ME eDRAM's
+  clock and speed. Plan for them, and measure before you promise a gain.
 - Do not quote the split-work benchmark's "dual" speed-ups as ME speed (section 1).
 
 ## Sources
@@ -232,5 +271,8 @@ route if you need ME work and firmware decoders in one session.
   https://github.com/mcidclan/me-feed-graphics-engine , https://github.com/mcidclan/me-dmacplus-drawing-transfer
 - The split-work ME benchmark: https://github.com/kan8223-dotcom/psp-me-bench (main.c, RESULTS.md)
 - Published ME write-ups (Japanese): https://note.com/tanakaps/n/n8fd986d06853 , https://note.com/tanakaps/n/n021d8faf3b7b
-- PSPBench (GEBENCH list-building costs): https://github.com/SandstoneDev/PSPBench
+- PSPBench (GEBENCH list-building costs; MEBENCH clock, latency, bandwidth, coherency and handoff, raw logs in
+  `results/mebench/`, tables in `mebench/RESULTS.md`): https://github.com/SandstoneDev/PSPBench
+- Hot Chips 16 PSP presentation (2004), ME clock range:
+  https://old.hotchips.org/wp-content/uploads/hc_archives/hc16/3_Tue/8_HC16_Sess8_Pres1_bw.pdf
 - PPSSPP source (`Core/HLE/sceSas.cpp`, `Core/HW/SasAudio.h`): https://github.com/hrydgard/ppsspp

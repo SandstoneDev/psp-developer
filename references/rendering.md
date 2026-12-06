@@ -121,12 +121,40 @@ flat `[practice]`.
   half speed or worse (below) `[measured: PSP-3008, GEBENCH]`. Keep vertices in main RAM, positions s16/s8, UVs u8, and draw strips of 32+
   triangles per call. Lights, skinning and morphing costs per vertex: [optimization-profiling.md](optimization-profiling.md)
   section 10.
+- **Vertex formats, measured** at 333, strip triangles of 2 px, 15,360 per pass; M vertices/s, vertices in VRAM
+  unless noted `[measured: PSP-3008, PSPBench GEBENCH vertex-format suite]`:
+
+  | choice | cost |
+  |---|---|
+  | position s8 / s16 / f32, all culled (the ceiling) | 33.0 / 33.0 / 31.1 |
+  | position s8 / s16 / f32, visible | 20.2 / 22.9 / 21.4 |
+  | the same with vertices in main RAM, visible | 20.0 / 33.0 / 29.2 (s8 is slow from RAM even culled: 3-byte stride) |
+  | + u8 UV, + 5650 / 5551 / 4444 colour | free |
+  | + u16 UV / f32 UV | -9 % / -20 % |
+  | + 8888 colour | -7 % |
+  | + s8 / s16 / f32 normal | -9 % / -7 % / -30 % |
+  | + 1 / 4 u8 skin weights | -33 % / -77 % (5.3 M vertices/s) |
+  | full 8-bit (8 B) / 16-bit (16 B) / float (32 B) vertex | 22.7 / 18.4 / 11.8 M triangles/s |
+  | T4 texture with no UV / u8 / u16 / f32 UV | 17.4 / 16.8 / 15.8 / 15.3 M triangles/s |
+  | through mode, s16 / f32 triangles; 2x2 sprites | 22.8 / 21.6 M triangles/s; 26.6 / 24.5 M rects/s |
+
+  - **Stride rule, confirmed on hardware**: each component aligned to its own size, the stride rounded up to the
+    largest component, an s8-only position has a 3-byte stride; all 50 pixel masks of the suite matched a reference
+    built with that rule `[measured: PSP-3008, GEBENCH]` `[public: PPSSPP GE docs, overview]`. A packer that ignores
+    it is the classic "float UV explodes or hangs" bug, not a hardware limit.
+  - **Precision**: quantised in a box with the scale in the model matrix, the s8 step is box/254 - 7.9 mm on a 2 m
+    prop, 197 mm on a 50 m chunk - and s8 opened a terrain seam by 293 px; s16 (0.03 mm / 0.76 mm) did not crack
+    `[measured: PSP-3008, GEBENCH]`.
+  - Practical choice: s16 position, u8 UV (u16 if you need the tiling range), 16-bit colour, normals only where lit,
+    2 skin weights or fewer, vertices in RAM. s8 positions save memory but are never faster (~20 M vertices/s from
+    either memory, against 33 for s16 from RAM) and crack seams: small isolated props at most `[derived]`.
 - **Never draw indexed.** The GE reuses no transformed vertices: a non-indexed triangle list costs 3 vertices per
   triangle at the same ~33 M vertices/s as strips, and indexed vertices are fetched 4-6x slower (5 M/s with vertices
   in RAM, 9-11 M/s in VRAM, u8 and u16 indices alike). An indexed list ran 19x slower than strips (1.7 vs 32.7 M
   triangles/s, RAM) `[measured: PSP-3008, GEBENCH]`. Convert meshes to non-indexed strips offline.
 - **The gum matrix stack is the expensive CPU call.** `sceGumMatrixMode` + `LoadIdentity` + `Translate` + `RotateXYZ`
-  cost 18 us of CPU per object; `sceGuDrawArray` 0.19 us, `sceGuTexImage` 0.22, `sceGuClutLoad` 0.09, `sceGuCallList`
+  cost 18 us of CPU per object (plain `-lpspgum`; the VFPU build of libpspgum was not measured);
+  `sceGuDrawArray` 0.19 us, `sceGuTexImage` 0.22, `sceGuClutLoad` 0.09, `sceGuCallList`
   0.11; one object as a CALL of a prebuilt packet 0.12 us against 19.4 us the libgu way `[measured: PSP-3008,
   GEBENCH]`. Build matrices yourself and upload them with `sceGuSetMatrix`, or bake static objects into packets.
 - **Texture switch without TFLUSH draws the old texture**: every pixel came from the previous texture's cached texels,
@@ -345,4 +373,5 @@ models each have their own copy of the boundary vertex and their own matrix, tru
   raster-pipeline, arithmetic, texture-cache, image-formats, display-lists)
 - PPSSPP blog "Cracking the PSP GPU's transform and raster": https://www.ppsspp.org/news/ge-bit-exact/
 - PPSSPP source: https://github.com/hrydgard/ppsspp (`GPU/Software/RasterizerRectangle.cpp`)
-- PSPBench v1.0 (GEBENCH, GESAMPV, MEMBENCH on a PSP-3008): https://github.com/SandstoneDev/PSPBench
+- PSPBench v1.0 and later suites (GEBENCH incl. the vertex-format suite, GESAMPV, MEMBENCH on a PSP-3008; raw logs
+  in `results/gebench/`): https://github.com/SandstoneDev/PSPBench

@@ -99,7 +99,7 @@ Sizing the newlib heap to all free memory leaves the user partition near zero. `
 stacks, file-open buffers, `sceKernelAllocPartitionMemory`. Signature: a 1 MB `memalign` succeeds and the next `fopen`
 of a 30 KB file wedges [measured: PSP-3000, streaming map engine]. The same on another model: with
 `PSP_HEAP_SIZE_KB(-1)` (1 KB left outside the heap) `fgets` returned nothing and `fread` hung
-[measured: PSP-3008, an engine]. Use `PSP_HEAP_SIZE_KB(-N)` (all free minus N KB, leave a few MB)
+[measured: PSP-3008, an engine]; `-4096` fixed it. Use `PSP_HEAP_SIZE_KB(-N)` (all free minus N KB, leave a few MB)
 [public: pspsdk src/user/pspmoduleinfo.h] and log the partition figure next to the heap figure.
 
 ### 3e. Thread stacks come from the partition, not the heap

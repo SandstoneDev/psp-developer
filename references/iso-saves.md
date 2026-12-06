@@ -4,7 +4,10 @@ Use a homebrew application and resources you own. Keep an independently tested P
 
 ## Verify the image
 
-Inspect the file list, resource paths and payload hashes with an independent ISO reader. If the image builder changes resource names, generate a lookup table and apply it consistently, including to streaming audio. Compare the complete ISO's SHA-256 after copying it to removable storage. Verify boot on the PSP model and launcher you support. [practice]
+Inspect the file list, resource paths and payload hashes with an independent ISO reader. If the image builder changes resource names, generate a lookup table and apply it consistently, including to streaming audio. Compare the complete ISO's SHA-256 after copying it to removable storage. Verify boot on the PSP model and launcher you support. [practice] On a PSP-3008 under ARK no homebrew image booted
+(ISO, CSO and ZSO; plain ELF, compressed PRX and encrypted builds all powered the console off before `main()`), while
+a commercial ISO on the same card did [measured: PSP-3008, PSPBench disc test]. Keep the PBP build as the shipping
+default until the ISO boots on every target model. See [build-toolchain.md](build-toolchain.md) section 7.
 
 ## Give state a writable root
 

@@ -7,7 +7,8 @@ Measure on the device first, then pick levers. Discipline for proving a change o
 
 Tags `[measured: PSP-3008, GEBENCH]`, `GESAMPV` and `MEMBENCH` refer to PSPBench v1.0
 (https://github.com/SandstoneDev/PSPBench): one PSP-3008 (TA-095v2), firmware 6.61 with ARK, at 333/166 MHz unless
-a number says "443" (ARK's "443" setting, a CPU at ~453 MHz real). Raw logs and sources are in that repository.
+a number says "443" (ARK's "443" setting: CPU and Media Engine at ~454 MHz real). Raw logs and sources are in
+that repository.
 
 ## 1. Both walls happen: two measured cases
 
@@ -45,7 +46,13 @@ animation, draw) [measured: PSP-3000, recompiled game]. The large remaining leve
 (density, draw distance, detail), so they were offered to the user as options [practice].
 
 Lesson: a homebrew renderer with simple logic tends to hit the GE; a big ported or translated code
-base tends to hit the CPU. Do not assume either - measure [practice].
+base tends to hit the CPU. Do not assume either - measure [practice]. Since the GE could be measured
+properly (frame replay, section 5), most ports profiled on hardware spent most of their frame on the
+CPU: the streaming map engine of case A ~60 % CPU in a later 41 ms frame, another port CPU-bound on its full
+map, a 2D port capped by vsync with the GE nearly idle [measured: PSP-3000/3008, several ports]; and a
+synthetic GTA-like frame needs only 3.7 ms of GE time (section 10). The counter-example is real too: that
+other port's small 1510-object map ran at frame = GE time + 2.7 ms [measured: PSP-3008, one port]. The
+step-by-step audit that turns this into a verdict and a lever list is [port-self-audit.md](port-self-audit.md).
 
 ## 2. The emulator gives booleans, not costs
 
@@ -318,7 +325,7 @@ bus-contention numbers: [memory-map.md](memory-map.md) section 8.
 ## 9. Overclocking and the GE
 
 This section used to say "overclocking does not move the GE". That is wrong for ARK's PLL overclock
-on a PSP-3008: at ARK "443" (CPU ~453 MHz real, x1.370 by a timed loop) every GE test scaled
+on a PSP-3008: at ARK "443" (CPU ~454 MHz real, x1.370 by a timed loop) every GE test scaled
 [measured: PSP-3008, GEBENCH]:
 - work limited by vertices in main RAM exactly x1.370 (32.7 -> 44.8 M visible triangles/s);
 - vertices in VRAM, fill and big textured scenes x1.38-1.40, i.e. a GE at ~228-230 MHz;
@@ -369,8 +376,12 @@ vertices in RAM 14.6; both in VRAM 10.5; texture in RAM + vertices in VRAM 10.2;
   32.72 M/s; the limit is vertex fetch [measured: PSP-3008, GEBENCH].
 - **Vertex size is speed**: 6-byte 22.7, 8-byte 16.8, 10-byte 15.7, 36-byte 10.5 M/s (VRAM
   vertices). Use s16/s8 positions and u8 UVs where the precision allows.
-- **Indices halve the speed** (7.9 vs 15.7 M/s). A 32-bit framebuffer with depth cost 2.5 % on tiny
+- **Indices halve the speed here** (7.9 vs 15.7 M/s, a case that was already slow); elsewhere indexed vertex
+  fetch runs at 5 M verts/s from RAM and an indexed list is 19x slower than strips
+  ([rendering.md](rendering.md) "Vertex formats"). A 32-bit framebuffer with depth cost 2.5 % on tiny
   triangles and 2 % on a fill-bound textured surface [measured: PSP-3008, GEBENCH].
+- **Per vertex component** (u8 / u16 / f32 UV, colour formats, normals, skin weights, s8 vs s16 vs f32 positions,
+  through mode): the full table is in [rendering.md](rendering.md) "Vertex formats" [measured: PSP-3008, GEBENCH].
 
 GE cost model, visible 2 px triangles; lighting, skinning and morphing measured with vertices in VRAM
 as the difference against a matching base [measured: PSP-3008, GEBENCH]:
@@ -428,8 +439,9 @@ Minification, T8 256x256 at 333, Mpix/s:
 - **Mipmaps are mandatory for anything seen from a distance**: without them 4 texels per pixel is 22x
   slower and 8 texels 83x slower; with them a distant surface fills as fast as a flat colour.
 - **At exactly 1 texel per pixel mipmapping cost 24 % (nearest) to 47 % (bilinear)**, even though only
-  level 0 is used. Cause Unknown [measured: PSP-3008, GEBENCH]; see the cache-split lead in
-  [textures-uv.md](textures-uv.md).
+  level 0 is used [measured: PSP-3008, GEBENCH]. The cause is binding more than one level (the cache is shared
+  between the bound levels); a LOD bias of +0.5 recovers most of it (422 Mpix/s). Details in
+  [textures-uv.md](textures-uv.md) "Mipmaps".
 - **Each texture bind costs ~7 us** (5 us at 443) with 128x128 T8 textures and 32 triangles per draw:
   one texture bound once 285 Mpix/s; the same texture rebound before every draw 191; 8 or 64 different
   textures in turn 191. libgu's `sceGuTexImage` flushes the texture cache, so the cost is the refill,
@@ -459,15 +471,21 @@ gives the order of magnitude and which choices matter, not a real game's frame t
 
 ### Levers
 
+These are GE levers. If the verdict is CPU-bound, start with the CPU levers instead: the `sceGum` matrix stack
+(18 us per object), index arrays, texture rebinds, tiny draws, and moving vertex work to the GE (below and
+[port-self-audit.md](port-self-audit.md) section 4).
+
 **Fill / bandwidth** [practice unless tagged]:
 1. Backface culling on, and a 16-bit framebuffer (5650 / 5551 / 4444 halve the bytes per pixel of
-   8888 [derived]). Measured, the 32-bit target itself cost only 2-2.5 %
-   [measured: PSP-3008, GEBENCH]; the texture format is the bigger lever (above).
+   8888 [derived]). Measured, the 32-bit target itself cost only 2-2.5 % textured and 11 % on untextured fill
+   [measured: PSP-3008, GEBENCH]: choose 16-bit for the VRAM it saves; the texture format is the bigger lever
+   (above).
 2. Draw distance: fill scales with visible pixels; keep a coarse far layer and a short detail
    distance. Adaptive distance: shrink on eviction / miss / over budget, grow slowly when idle.
 3. Front-to-back opaque order (a few coarse depth bands) lets the depth test reject overdraw.
 4. Mipmaps and a mip bias on tiled surfaces: fewer texels fetched at distance, less aliasing
-   (see [textures-uv.md](textures-uv.md)). Dropping mipmaps made the GTA-like frame above 31 % slower
+   (see [textures-uv.md](textures-uv.md)). Dropping mipmaps made the GTA-like frame above 31 % slower; on big
+   textures seen at 1:1 a bound mip chain costs 46 % and a LOD bias of +0.5 recovers it
    [measured: PSP-3008, GEBENCH].
 5. Fewer and smaller textures (lower resolution, 4/8-bit CLUT): halving texture resolution took a
    route's real GE time from 12.5-12.7 to 8.7 ms [measured: PSP-3000, recompiled game].
@@ -478,9 +496,9 @@ gives the order of magnitude and which choices matter, not a real game's frame t
    [measured: PSP-3000, recompiled game].
 
 **Vertices.** The GE also pays per triangle (section 1). Strips cut the vertex count 2-3x against a
-triangle list [derived]. Treat an index buffer as a RAM-saving tool: drawn through a 16-bit index
-array the same strips ran at half the speed (7.9 vs 15.7 M triangles/s)
-[measured: PSP-3008, GEBENCH]. PPSSPP's host-GPU back-ends have their own vertex caching, so a
+triangle list [derived]. Treat an index buffer as an offline tool only (deduplicate, then convert to
+strips): drawn through a 16-bit index array strips ran at half the speed in one test, and an indexed list
+was 19x slower than strips in another [measured: PSP-3008, GEBENCH]. PPSSPP's host-GPU back-ends have their own vertex caching, so a
 strip-vs-indexed A/B is meaningless in the emulator [practice]. Keep vertices in main RAM and small
 (s16 positions, u8 UVs), see above.
 
@@ -510,6 +528,23 @@ with a GE verdict [measured: PSP-3000, streaming map engine]:
   GE skinning wins for one hot instance; crowds win with vertex caching and animation LOD.
 - Bone-matrix upload: a row-vector, row-major CPU convention and the GE's convention need the same
   bytes. `memcpy`; an element transpose made limbs splay outward.
+- **CPU vs VFPU vs GE per 1000 vertices** at 333, CPU us (scalar / VFPU) against the GE path (CPU us + GE us)
+  [measured: PSP-3008, PSPBench GEBENCH offload suite]:
+
+  | job | scalar CPU | VFPU | GE path |
+  |---|---|---|---|
+  | transform | 428 | 229 | 1.9 + 32 |
+  | 4-bone skin | 1143 | 569 | 2.3 + 188 |
+  | 4 lights | 2570 | 1018 | 2.5 + 272 |
+  | "character" (4 bones + light + transform) | 1978 | 844 | 2.6 + 261 |
+
+  The VFPU halves the CPU cost; the GE removes it and spends 3-8x less time itself. Rebuilding a 1024-vertex mesh
+  every frame cost 434 us of CPU against 0.81 us for calling its prebuilt list (x534). In a CPU-bound port the GE
+  is the idle unit: give it skinning, lighting and transform, and cache the *final* GE data, not decoded source
+  data (a cache of decoded data hit 91-99.97 % in one RenderWare port and gained 1.6 %, because the vertex write
+  and list build still ran every frame) [measured: PSP-3008, RenderWare port]. The GE skins at most 8 bones per
+  draw: split meshes with bigger skeletons into triangle groups of 8 or fewer bones when you build the cached
+  block [public: pspsdk src/gu/pspgu.h] [practice].
 
 **Dead ends others paid for** [practice]:
 - texture atlases to dodge the lack of multitexturing: break UV tiling, duplicate texels;
@@ -576,8 +611,9 @@ rather than bytes, a 30 fps stutter is a hitch (a main-thread free or flush), no
   `src/libcglue/netinet/in.h`)
 - pspdev gcc (builtin list taken from the compiler): https://github.com/pspdev
 - uofw, `include/ge_user.h`, `src/kd/ge/ge.c`, `src/kd/ge/stall.S`: https://github.com/uofw/uofw
-- PSPBench v1.0 (GEBENCH, GESAMPV, MEMBENCH; report, raw logs, sources, `gebench/stallfix.c`,
-  `gebench/bigscene.c`): https://github.com/SandstoneDev/PSPBench
+- PSPBench v1.0 and later suites (GEBENCH incl. the vertex-format and offload suites, GESAMPV, MEMBENCH,
+  MEBENCH; report, raw logs in `results/`, sources, `gebench/stallfix.c`, `gebench/bigscene.c`,
+  `gebench/clock.c`): https://github.com/SandstoneDev/PSPBench
 - Hot Chips 16 PSP presentation (2004), performance slide:
   https://old.hotchips.org/wp-content/uploads/hc_archives/hc16/3_Tue/8_HC16_Sess8_Pres1_bw.pdf
 - PSPTEK (PSP Profiler, memory map, system control registers): http://daifukkat.su/docs/psptek/

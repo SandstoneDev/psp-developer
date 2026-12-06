@@ -117,7 +117,7 @@ overrun into the next library's stubs. One test program declared 6 functions for
 
 PSP_MODULE_INFO("MYGAME", 0, 1, 0);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER | THREAD_ATTR_VFPU);   /* VFPU needed by the gum VFPU paths */
-PSP_HEAP_SIZE_KB(-1);                /* heap = largest free block minus a threshold, see memory-map.md */
+PSP_HEAP_SIZE_KB(-4096);             /* all free memory minus a 4 MB reserve, see below and memory-map.md */
 PSP_HEAP_THRESHOLD_SIZE_KB(1024);    /* what stays outside the heap for thread stacks, modules, dialogs */
 ```
 
@@ -127,6 +127,13 @@ partition block of (largest free block - threshold) on the first `malloc`; the d
 `[public: pspsdk src/libcglue/glue.c]`. Everything allocated from the partition afterwards (thread stacks, loaded
 modules, system dialogs) must fit in that threshold. Details and the traps that follow from it:
 [memory-map.md](memory-map.md).
+
+Not `PSP_HEAP_SIZE_MAX()` and not `PSP_HEAP_SIZE_KB(-1)`: both hand nearly the whole user partition to newlib, and
+everything allocated outside it - thread stacks, `sceIoOpen` / stdio driver buffers, `sceKernelAllocPartitionMemory`
+- then fails or hangs while the heap reads healthy (`fgets` empty and `fread` hung in one engine; opens and thread
+creation failed in others) `[measured: PSP-3000; PSP-3008]`. Leave a few MB outside the heap (one large port needed a
+5.5 MB reserve) and read the real number at boot with `sceKernelTotalFreeMemSize`. A pspdev upgrade that turns
+`PSP_HEAP_SIZE_MAX()` into a literal `-1` keeps the trap.
 
 ## 5. Rebuild traps
 
@@ -155,6 +162,15 @@ port]`.
   the stick.
 - Find your own folder at run time from `argv[0]` (the path the EBOOT was started from) and open data files relative
   to it, with a fallback list, instead of hard-coding `ms0:/PSP/GAME/NAME/` `[practice]`.
+- Under ARK an EBOOT started from the XMB has **no kernel current directory**: relative `sceIoOpen` paths fail with
+  `0x8002032C` even where newlib's own `fopen` seems to resolve them. Call `sceIoChdir(<folder of argv[0]>)` first
+  thing in `main()` `[measured: PSP-3008, PSPBench and one port]`.
+- **Homebrew packed as an ISO / CSO did not boot under ARK on a PSP-3008**: every image tried (a plain static ELF as
+  `PSP_GAME/SYSDIR/EBOOT.BIN`, a compressed PRX with ARK's tag, an encrypted build; as ISO, CSO v1/v2 and ZSO) powered
+  the console off before `main()`, while a commercial ISO on the same card booted `[measured: PSP-3008, PSPBench disc
+  test]`. A homebrew ISO did run on a PSP-3000 ([iso-saves.md](iso-saves.md)), so this depends on the model, the
+  launcher or the image builder (Unknown). Treat any ISO recipe as unverified until it boots on the target console;
+  ship as `EBOOT.PBP` in `PSP/GAME` by default.
 - USB mass-storage copies to a PSP can drop mid-write without the copy tool noticing. Copy file by file, compare a
   hash of each copied file with the source, and safely eject. A memory stick whose FAT was damaged by interrupted
   copies mounted slowly, and that alone changed how custom firmware configured memory at the next launch (see

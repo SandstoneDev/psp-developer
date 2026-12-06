@@ -222,7 +222,7 @@ word, best of 5, cold caches; MB/s = 10^6 bytes/s `[measured: PSP-3008, MEMBENCH
   - Rules `[derived]`: keep vertices in main RAM; move data into VRAM with the DMAC, ideally while the GE is not
     filling; never stream uncached CPU writes into VRAM during a draw; plan CPU-heavy memory work for when the GE is
     idle, or accept the cost.
-- At ARK "443" (CPU ~453 MHz real) every copy and fill of 16 KB or more ran x1.36-1.40 faster, latency stayed 72 CPU
+- At ARK "443" (CPU ~454 MHz real) every copy and fill of 16 KB or more ran x1.36-1.40 faster, latency stayed 72 CPU
   cycles (218 -> 159 ns), and the contention ratios and the fastest method per size did not change
   `[measured: PSP-3008, MEMBENCH]`. See [overclocking.md](overclocking.md).
 - Not covered by these numbers: the 4 MB eDRAM mode, misaligned copies, the scratchpad, other models.

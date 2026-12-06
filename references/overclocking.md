@@ -88,10 +88,16 @@ request is not the clock you get. On our PSP-3000 board [measured: PSP-3000, rec
 ARK's lower presets (383 / 403 / 423) then land below stock (~287 / 306 / 319 MHz) on that board [derived from the
 measured points and ARK's arithmetic]. Players reporting "317 MHz" are seeing this.
 
-On a PSP-3008 (motherboard TA-095v2, firmware 6.61) the same request `cpuclock:443` gave ~453 MHz real: a fixed
+On a PSP-3008 (motherboard TA-095v2, firmware 6.61) the same request `cpuclock:443` gave ~454 MHz real: a fixed
 5-cycle loop of 2M iterations took 30,238 us at stock (~331 MHz) and 22,066 us at "443", x1.370
-[measured: PSP-3008, PSPBench]. So one ARK number means stock on one board and +37 % on another. Other boards:
+[measured: PSP-3008, PSPBench]. A later run timed both cores directly: main CPU 454.00 MHz, Media Engine 454.06 MHz,
+and the PLL register 0xBC1000FC read 0x01224902 (0x01221100 at stock, where the cores measure 330-331 MHz)
+[measured: PSP-3008, PSPBench MEBENCH]. So one ARK number means stock on one board and +37 % on another. Other boards:
 Unknown. Log the requested value and the measured value, never only the request.
+
+ARK's low fixed profiles are not what their name says either: "133" ran the PLL at ~189 MHz with the CPU divided down
+to 131 MHz, while the Media Engine kept the full ~189 MHz; the ME follows the PLL, never the CPU divider
+[measured: PSP-3008, PSPBench MEBENCH] ([media-engine.md](media-engine.md) section 1).
 
 ## 5. Measure the real clock
 
@@ -139,7 +145,8 @@ console:
 
 | what | 333 | "443" | x |
 |---|---|---|---|
-| CPU (timed loop) | ~331 MHz | ~453 MHz | 1.37 |
+| CPU (timed loop) | ~331 MHz | ~454 MHz | 1.37 |
+| Media Engine (timed `addu` chain) | 331.35 MHz | 454.06 MHz | 1.37 |
 | GE, vertices in main RAM (visible tiny triangles) | 32.7 M/s | 44.8 M/s | 1.370 |
 | GE, vertices in VRAM (visible tiny triangles) | 22.7 M/s | 31.4 M/s | 1.38-1.39 (GE ~228-230 MHz) |
 | GE peak flat fill | 548 Mpix/s | 760 Mpix/s | 1.39 |
@@ -155,8 +162,9 @@ console:
   fastest copy method per size did not change: the overclock changes the clock, not what is cheap or expensive.
 - About three quarters of a card open is firmware work that follows the clock, not card latency
   [derived from MSBENCH]; details in [file-io-memory-stick.md](file-io-memory-stick.md).
-- A full engine shut down at "443" on the same console while all four benchmarks were stable. A benchmark that
-  passes does not prove an application: test the whole program at the overclock [measured: PSP-3008, PSPBench].
+- A full engine shut down at "443" on the same console while all benchmarks were stable, including one that loads
+  kernel code through kubridge and runs the Media Engine; the cause is Unknown. A benchmark that passes does not prove
+  an application: test the whole program at the overclock [measured: PSP-3008, PSPBench].
 - Method lesson: compare like with like. One GE test varies 32.7-34.3 M/s between launches at 333; setting the 443
   run against the 34.3 launch made it look x1.31, against the same day's launch it is x1.37
   [measured: PSP-3008, GEBENCH]. Interleave or repeat, and take both arms on the same day.

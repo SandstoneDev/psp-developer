@@ -38,6 +38,14 @@ window has focus.
   the emulator was acted on only after the same line was found in two hardware logs.)
 - Never A/B a performance change in the emulator. Its CPU numbers were ~2-3x optimistic and its
   relative costs differ, so even the direction can invert [measured: PSP-3000, streaming map engine].
+- **Even the pixel boolean needs the right read path.** A CPU read of a GE framebuffer in PPSSPP (Vulkan, and with
+  software rendering on too) returned a copy two frames stale: all 12 cases of a test gave the same frame CRC, and a
+  probe that cleared to a sequence of colours read back the first two again and again. It looked exactly like "the GE
+  stops after two lists", and three wrong fixes changed nothing. Copying the framebuffer to RAM with `sceDmacMemcpy`
+  (after `sceGeDrawSync(0)`) and reading the copy fixed it: PPSSPP notices a DMA from a framebuffer and downloads it,
+  and the probe read every colour exactly [measured: PPSSPP, asset test program]. The DMA copy is also the polite way
+  on hardware ([memory-map.md](memory-map.md) section 8). Same cause, other face: text the CPU printed into a buffer
+  the GE renders to vanished in PPSSPP; give the debug text screen its own VRAM buffer that the GE never targets.
 - Disable hardware counters and Media Engine use when an emulator is detected; do not touch the PC
   while an unattended PPSSPP run has focus [practice].
 
