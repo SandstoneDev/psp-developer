@@ -117,7 +117,12 @@ overrun into the next library's stubs. One test program declared 6 functions for
 
 PSP_MODULE_INFO("MYGAME", 0, 1, 0);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER | THREAD_ATTR_VFPU);   /* VFPU needed by the gum VFPU paths */
-PSP_HEAP_SIZE_KB(-4096);             /* all free memory minus a 4 MB reserve, see below and memory-map.md */
+PSP_HEAP_SIZE_KB(-4096);             /* all free memory minus a reserve, see below and memory-map.md */
+/* ! The meaning of a negative size depends on the pspsdk version. Modern pspsdk (libcglue, pspdev 2020+):
+ * ANY negative PSP_HEAP_SIZE_KB = all free memory minus PSP_HEAP_THRESHOLD_SIZE_KB (default 512 KB), so -1 and -4096
+ * are the same; set the reserve with PSP_HEAP_THRESHOLD_SIZE_KB(4096). Older pspsdk: -N = all free minus N KB.
+ * Setting both lines is right on either. (pspsdk src/libcglue/glue.c; PSPBench MEMMAP research) */
+PSP_HEAP_THRESHOLD_SIZE_KB(4096);
 PSP_HEAP_THRESHOLD_SIZE_KB(1024);    /* what stays outside the heap for thread stacks, modules, dialogs */
 ```
 

@@ -82,7 +82,7 @@ RULES = [
     ("heap-max", "high", r"\bPSP_HEAP_SIZE_MAX\s*\(|\bPSP_HEAP_SIZE_KB\s*\(\s*-1\s*\)",
      "heap set to all of memory",
      "leaves nothing for stdio buffers and thread stacks: stdio hangs, thread creation and opens fail (0x80020190)",
-     "PSP_HEAP_SIZE_KB(-4096) or more headroom"),
+     "modern pspsdk: any negative PSP_HEAP_SIZE_KB leaves only the threshold (default 512 KB); reserve with PSP_HEAP_THRESHOLD_SIZE_KB(4096) or more. Old pspsdk: PSP_HEAP_SIZE_KB(-4096) = all but 4 MB"),
     ("flush-per-frame", "medium", r"\b(?:fflush|sceIoSync)\s*\(",
      "file flush",
      "Memory Stick writes inside the frame stall it (one engine: 42 s of logging in a 340 s run, worst write 1.58 s)",
